@@ -1,9 +1,13 @@
-# Shared library adapters
+# Python adapters to `movie_nfo_lib`
+
+The directory name `llm_compare/` is historical: it started with the description
+comparison. It is not a pipeline — every adapter for the shared library lives
+here, whatever its purpose.
 
 **Rule:** `movie_nfo_lib` is the single source of truth for metadata parsing,
 plot extraction, prompts, model mapping and LLM instance selection. Never
-reimplement that logic in Go or in an adapter. If the library lacks a function,
-add it upstream and call it through a thin adapter here.
+reimplement that logic in Go or inside an adapter. If the library lacks a
+function, add it upstream and call it through a thin adapter here.
 
 `compare.py` and `extract_log.py` are thin runtime adapters around the shared
 `movie_nfo_lib` package. They contain no prompt, model mapping, or log parsing of
