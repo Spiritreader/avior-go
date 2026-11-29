@@ -790,14 +790,54 @@ type descriptionComparisonResponse struct {
 	FinishReason   string  `json:"finish_reason"`
 }
 
-// descriptionFor resolves the plot used for duplicate identity checks: the
-// modern .txt Description= line, otherwise the plot block of a classic EPG
-// .log (movie_nfo_lib's log extraction, ported in media.DescriptionFromLog).
+// descriptionFor resolves the plot used for duplicate identity checks. The .txt
+// Description= line is used when present; legacy recorder logs carry the plot
+// only as plain text, so they go through movie_nfo_lib's extract_txt_metadata
+// (llm_compare/extract_log.py) instead of a second Go implementation.
 func descriptionFor(f media.File) string {
 	if d := media.DescriptionFromMetadata(f.MetadataLog); d != "" {
 		return d
 	}
-	return media.DescriptionFromLog(f.TunerLog)
+	description, err := libraryDescription(f.Path)
+	if err != nil {
+		_ = glg.Warnf("could not extract description for %s: %s", f.Path, err)
+		return ""
+	}
+	return description
+}
+
+// libraryDescription runs the Python adapter that wraps
+// movie_metadata.metadata.extract_txt_metadata, so .txt/.log parsing stays in
+// one place.
+func libraryDescription(path string) (string, error) {
+	script := filepath.Join("/opt/avior-go-llm-compare", "extract_log.py")
+	if adapter := os.Getenv("AVIOR_LLM_ADAPTER"); adapter != "" {
+		script = filepath.Join(filepath.Dir(adapter), "extract_log.py")
+	}
+	basePath := strings.TrimSuffix(path, filepath.Ext(path))
+	reqBody, err := json.Marshal(map[string]string{"base_path": basePath})
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", script)
+	cmd.Stdin = strings.NewReader(string(reqBody) + "\n")
+	out, err := cmd.Output()
+	if err != nil {
+		reason := err.Error()
+		if exitErr, ok := err.(*exec.ExitError); ok && len(exitErr.Stderr) > 0 {
+			reason += ": " + strings.TrimSpace(string(exitErr.Stderr))
+		}
+		return "", fmt.Errorf("log metadata adapter failed: %s", reason)
+	}
+	var response struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(out, &response); err != nil {
+		return "", fmt.Errorf("invalid log metadata adapter response: %w", err)
+	}
+	return response.Description, nil
 }
 
 // resolveUnknownYearCollision decides a same-name duplicate whose existing

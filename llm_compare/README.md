@@ -1,6 +1,11 @@
-# Description comparison adapter
+# Shared library adapters
 
-`compare.py` is a thin runtime adapter around the shared `movie_nfo_lib` package. It does not contain a prompt or model mapping. The shared library resolves the configured model-specific prompt and Ollama instance.
+`compare.py` and `extract_log.py` are thin runtime adapters around the shared
+`movie_nfo_lib` package. They contain no prompt, model mapping, or log parsing of
+their own. The shared library resolves the configured model-specific prompt and
+Ollama instance, and parses `.txt`/`.log` metadata.
+
+## compare.py
 
 Input is one JSON object on stdin:
 
@@ -15,5 +20,24 @@ Output is one JSON object on stdout:
 ```
 
 `same_content` is true only when `score > threshold`. The caller supplies and validates the threshold.
+
+## extract_log.py
+
+Input is one JSON object on stdin, `base_path` being the media path without its
+extension (the library appends `.txt`, `.log`, …):
+
+```json
+{"base_path":"/media/tv/DokHD/Chamaeleon"}
+```
+
+Output:
+
+```json
+{"description":"leben in farbe in griechenland ..."}
+```
+
+The description comes from `movie_metadata.metadata.extract_txt_metadata`; a
+legacy recorder log supplies the plot as plain text between the airtime line and
+the first recording timestamp.
 
 The runtime sets `PYTHONPATH` to the checked-out `movie_nfo_lib` package and provides its `OLLAMA_*` environment variables. Errors produce a non-zero exit status and a short stderr message.
