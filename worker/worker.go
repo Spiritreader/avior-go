@@ -824,22 +824,12 @@ func decideDuplicateIdentity(jobLog *joblog.Data, mediaFile *media.File, existin
 	}
 	left, right := descriptionFor(*mediaFile), descriptionFor(existing)
 	if left == "" || right == "" {
-		message := fmt.Sprintf("Description comparison not possible (new description present=%t, existing present=%t); job aborted without moving source", left != "", right != "")
-		_ = glg.Errorf("%s", message)
-		jobLog.Add(message)
-		if len(mediaFile.LogPaths) > 0 {
-			_ = jobLog.AppendTo(mediaFile.LogPaths[0], true, false)
-		}
+		abortIdentityDecision(mediaFile, jobLog, fmt.Sprintf("Description comparison not possible (new description present=%t, existing present=%t); job aborted without moving source", left != "", right != ""))
 		return false, false
 	}
 	sameDescription, score, reason, err := compareDescriptions(left, right)
 	if err != nil {
-		message := fmt.Sprintf("Description comparison failed; job aborted without moving source: %s", reason)
-		_ = glg.Errorf("%s", message)
-		jobLog.Add(message)
-		if len(mediaFile.LogPaths) > 0 {
-			_ = jobLog.AppendTo(mediaFile.LogPaths[0], true, false)
-		}
+		abortIdentityDecision(mediaFile, jobLog, fmt.Sprintf("Description comparison failed; job aborted without moving source: %s", reason))
 		return false, false
 	}
 	jobLog.Add(fmt.Sprintf("Description comparison: score %.3f; content matched=%t; %s", score, sameDescription, reason))
@@ -849,18 +839,25 @@ func decideDuplicateIdentity(jobLog *joblog.Data, mediaFile *media.File, existin
 		return false, true
 	}
 	if year == "" {
-		message := fmt.Sprintf("Different content but no release year to suffix (existing year=%q); job aborted without moving source", dupeYear)
-		_ = glg.Errorf("%s", message)
-		jobLog.Add(message)
-		if len(mediaFile.LogPaths) > 0 {
-			_ = jobLog.AppendTo(mediaFile.LogPaths[0], true, false)
-		}
+		abortIdentityDecision(mediaFile, jobLog, fmt.Sprintf("Different content but no release year to suffix (existing year=%q); job aborted without moving source", dupeYear))
 		return false, false
 	}
 	_ = glg.Infof("year collision: appending (%s) to %s (existing year=%q; description score %.3f)", year, mediaFile.Name, dupeYear, score)
 	appendReleaseYear(mediaFile, year)
 	jobLog.Add(fmt.Sprintf("Year collision: renamed to %s (existing year=%q, description score %.3f)", mediaFile.OutName(), dupeYear, score))
 	return true, true
+}
+
+// abortIdentityDecision records why duplicate identity could not be resolved and
+// leaves the job retryable: the source is not moved, and the reason is written to
+// main.log, the movie .log and the .INFO.log next to the recording.
+func abortIdentityDecision(mediaFile *media.File, jobLog *joblog.Data, message string) {
+	_ = glg.Errorf("%s", message)
+	jobLog.Add(message)
+	if len(mediaFile.LogPaths) > 0 {
+		_ = jobLog.AppendTo(mediaFile.LogPaths[0], true, false)
+	}
+	writeSkippedLog(mediaFile, jobLog, false)
 }
 
 func compareDescriptions(left, right string) (bool, float64, string, error) {
