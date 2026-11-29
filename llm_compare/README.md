@@ -1,5 +1,10 @@
 # Shared library adapters
 
+**Rule:** `movie_nfo_lib` is the single source of truth for metadata parsing,
+plot extraction, prompts, model mapping and LLM instance selection. Never
+reimplement that logic in Go or in an adapter. If the library lacks a function,
+add it upstream and call it through a thin adapter here.
+
 `compare.py` and `extract_log.py` are thin runtime adapters around the shared
 `movie_nfo_lib` package. They contain no prompt, model mapping, or log parsing of
 their own. The shared library resolves the configured model-specific prompt and

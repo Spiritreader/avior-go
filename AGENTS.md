@@ -105,8 +105,32 @@ update documentation in `docs/`.
   - Do not modify source code or config files.
   - Do not commit secrets.
 
+## Shared library (`movie_nfo_lib`) — never port, always call
+
+`movie_nfo_lib` is the single source of truth for `.txt`/`.log` metadata parsing,
+plot extraction, LLM prompts, model mapping and LLM instance selection
+(`OLLAMA_*`, `OLLAMA_REASONING_EFFORT`, `OLLAMA_NUM_CTX`). `add_rating_ui` and
+`avior-go` must behave identically, so parsing logic must not exist twice.
+
+- Go calls the library through the adapters in `llm_compare/`: one JSON object on
+  stdin, one JSON object on stdout, no parsing in the adapter.
+  - `compare.py` → `movie_metadata.llm.smart_compare_cached` (description similarity).
+  - `extract_log.py` → `movie_metadata.metadata.extract_txt_metadata` (plot for
+    `.txt` and legacy recorder `.log`).
+- The adapters are installed to `/opt/avior-go-llm-compare`; `docker/entrypoint.sh`
+  exports `AVIOR_LLM_ADAPTER` and Go derives the sibling scripts from its directory.
+- Need something the library does not expose? Add the function upstream in
+  `movie_nfo_lib`, then a thin adapter here. Do **not** reimplement it in Go.
+- HTTP/JSON contract of each adapter is documented in `llm_compare/README.md`.
+- **Existing exception:** year extraction is a Go port (`media/year.go`, "Ported
+  from movie_nfo_lib"). Keep it consistent with the library; do not copy that
+  pattern for new functionality.
+
 ## Never do
 
+- Do not port `movie_nfo_lib` logic into Go — call it through `llm_compare/`
+  adapters (see "Shared library"). Divergent copies have caused wrong duplicate
+  decisions before.
 - Do not import `golang.org/x/sys/windows` in cross-platform files — use build-tagged
   files instead.
 - Do not hardcode UNC paths (`\\UMS\...`) or drive letters in code — those are user
