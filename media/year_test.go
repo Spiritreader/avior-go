@@ -389,3 +389,31 @@ func TestExtractYearFromLogRequiresGenreCountryYear(t *testing.T) {
 		}
 	}
 }
+
+func TestDescriptionFromLogLegacyHeader(t *testing.T) {
+	lines := []string{
+		"arte HD 10.11.2011",
+		"",
+		"Chamäleon",
+		"08:00..08:45",
+		"",
+		"Leben in Farbe",
+		"",
+		"In Griechenland existiert ein kleine Chamäleonpopulation. In einer Lagune auf der Halbinsel Peloponnes leben noch etwa 300 dieser kleinen Reptilien.",
+		"",
+		"07:55:01 Start",
+		"07:55:03 Video: 16:9 / 1280x720 @0,9 MB",
+	}
+	got := DescriptionFromLog(lines)
+	const wantPrefix = "leben in farbe in griechenland existiert"
+	if len(got) < len(wantPrefix) || got[:len(wantPrefix)] != wantPrefix {
+		t.Fatalf("DescriptionFromLog = %q, want prefix %q", got, wantPrefix)
+	}
+}
+
+func TestDescriptionFromLogType1HasNoPlot(t *testing.T) {
+	lines := []string{"ZDF HD 05.02.2012", "Titel", "20:15..21:45", "07:55:01 Start", "Removed Filler Data: 10 MB"}
+	if got := DescriptionFromLog(lines); got != "" {
+		t.Fatalf("type-1 log yielded plot %q", got)
+	}
+}
