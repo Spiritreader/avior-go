@@ -107,57 +107,28 @@ func ProcessJob(dataStore *db.DataStore, client *structs.Client, job *structs.Jo
 	if cfg.Local.YearAwareDupes && !media.HasYearSuffix(mediaFile.Name) {
 		year := mediaFile.ExtractYearFromFile()
 		if year == "" {
-			_ = glg.Infof("year-aware dupes: no release year for %s, skipping collision check", mediaFile.Name)
-		} else {
-			dupeYear, matches := findDuplicateYear(mediaFile, dataStore)
-			duplicates = matches
-			switch {
-			case dupeYear == "":
-				// The existing file's release year is unknown (legacy recorder
-				// log without a meta line). Identity then rests on the plot:
-				// a different plot means a different work that must be encoded
-				// under its own name instead of replacing the existing file.
-				if len(matches) > 0 {
-					_ = glg.Infof("year-aware dupes: exact-name duplicate found but its year is unknown, deciding by description for %s", mediaFile.Name)
-					renamed, ok := resolveUnknownYearCollision(jobLog, mediaFile, matches[0], year)
-					if !ok {
-						return
-					}
-					if renamed {
-						duplicates = nil // name changed, previous matches are stale
-					}
-				}
-			case dupeYear == year:
+			// A missing year is no evidence of sameness. The duplicate scan still
+			// runs; identity then rests on the mandatory description comparison.
+			_ = glg.Infof("year-aware dupes: no release year for %s, identity rests on the description", mediaFile.Name)
+		}
+		dupeYear, matches := findDuplicateYear(mediaFile, dataStore)
+		duplicates = matches
+		if len(matches) > 0 {
+			if year != "" && dupeYear == year {
 				jobLog.Add(fmt.Sprintf("Year-aware duplicate: same release year %s; treating as same work", year))
-			default:
-				existingDescription := ""
-				if len(matches) > 0 {
-					if err := matches[0].Update(); err != nil {
-						_ = glg.Warnf("could not read existing duplicate metadata: %s", err)
-					} else {
-						existingDescription = descriptionFor(matches[0])
-					}
-				}
-				sameDescription, score, reason, compareErr := compareDescriptions(
-					descriptionFor(*mediaFile), existingDescription,
-				)
-				if compareErr != nil {
-					message := fmt.Sprintf("Description comparison failed; job aborted without moving source: %s", reason)
-					_ = glg.Errorf("%s", message)
-					jobLog.Add(message)
-					_ = jobLog.AppendTo(mediaFile.LogPaths[0], true, false)
+			} else {
+				// Years differ, or one of them is unknown: that points away from
+				// sameness, so the descriptions must decide. Unavailable
+				// descriptions abort the job instead of falling through to the
+				// quality modules.
+				_ = glg.Infof("year-aware dupes: description comparison required (new year=%q, existing year=%q)", year, dupeYear)
+				renamed, ok := decideDuplicateIdentity(jobLog, mediaFile, matches[0], year, dupeYear)
+				if !ok {
 					return
 				}
-				jobLog.Add(fmt.Sprintf("Description comparison: score %.3f; content matched=%t; %s", score, sameDescription, reason))
-				if sameDescription {
-					_ = glg.Infof("year-aware dupes: descriptions identify existing content (score %.3f); keeping original name", score)
-					jobLog.Add("Year-aware decision: same content; keeping original name and continuing duplicate quality checks")
-					break
+				if renamed {
+					duplicates = nil // name changed, previous matches are stale
 				}
-				_ = glg.Infof("year collision: appending (%s) to %s (existing file has %s; description score %.3f)", year, mediaFile.Name, dupeYear, score)
-				appendReleaseYear(mediaFile, year)
-				duplicates = nil // name changed, previous matches are stale
-				jobLog.Add(fmt.Sprintf("Year collision: renamed to %s (existing has %s)", mediaFile.OutName(), dupeYear))
 			}
 		}
 	}
@@ -840,24 +811,35 @@ func libraryDescription(path string) (string, error) {
 	return response.Description, nil
 }
 
-// resolveUnknownYearCollision decides a same-name duplicate whose existing
-// release year could not be determined. A different plot means a different
-// work: the new recording gets its release year appended so it is encoded under
-// its own name. renamed reports whether the name changed; ok is false when the
-// job must stop (comparison error).
-func resolveUnknownYearCollision(jobLog *joblog.Data, mediaFile *media.File, existing media.File, year string) (renamed bool, ok bool) {
+// decideDuplicateIdentity resolves a same-name duplicate whose release years do
+// not settle identity (they differ, or one is missing). The description
+// comparison is mandatory: when either description is unavailable, or the LLM
+// comparison fails, the job is aborted and the source stays where it is. A
+// different plot means a different work: the new recording gets its release year
+// appended so it is encoded under its own name. renamed reports whether the name
+// changed; ok is false when the job must stop.
+func decideDuplicateIdentity(jobLog *joblog.Data, mediaFile *media.File, existing media.File, year, dupeYear string) (renamed bool, ok bool) {
+	if err := existing.Update(); err != nil {
+		_ = glg.Warnf("could not read existing duplicate metadata: %s", err)
+	}
 	left, right := descriptionFor(*mediaFile), descriptionFor(existing)
 	if left == "" || right == "" {
-		_ = glg.Infof("year-aware dupes: description unavailable (new=%t, existing=%t); identity undecidable for %s", left != "", right != "", mediaFile.Name)
-		jobLog.Add("Year-aware decision: description unavailable on one side; identity undecidable, continuing with duplicate checks")
-		return false, true
+		message := fmt.Sprintf("Description comparison not possible (new description present=%t, existing present=%t); job aborted without moving source", left != "", right != "")
+		_ = glg.Errorf("%s", message)
+		jobLog.Add(message)
+		if len(mediaFile.LogPaths) > 0 {
+			_ = jobLog.AppendTo(mediaFile.LogPaths[0], true, false)
+		}
+		return false, false
 	}
 	sameDescription, score, reason, err := compareDescriptions(left, right)
 	if err != nil {
 		message := fmt.Sprintf("Description comparison failed; job aborted without moving source: %s", reason)
 		_ = glg.Errorf("%s", message)
 		jobLog.Add(message)
-		_ = jobLog.AppendTo(mediaFile.LogPaths[0], true, false)
+		if len(mediaFile.LogPaths) > 0 {
+			_ = jobLog.AppendTo(mediaFile.LogPaths[0], true, false)
+		}
 		return false, false
 	}
 	jobLog.Add(fmt.Sprintf("Description comparison: score %.3f; content matched=%t; %s", score, sameDescription, reason))
@@ -866,9 +848,18 @@ func resolveUnknownYearCollision(jobLog *joblog.Data, mediaFile *media.File, exi
 		jobLog.Add("Year-aware decision: same content; keeping original name and continuing duplicate quality checks")
 		return false, true
 	}
-	_ = glg.Infof("year collision: appending (%s) to %s (existing year unknown; description score %.3f)", year, mediaFile.Name, score)
+	if year == "" {
+		message := fmt.Sprintf("Different content but no release year to suffix (existing year=%q); job aborted without moving source", dupeYear)
+		_ = glg.Errorf("%s", message)
+		jobLog.Add(message)
+		if len(mediaFile.LogPaths) > 0 {
+			_ = jobLog.AppendTo(mediaFile.LogPaths[0], true, false)
+		}
+		return false, false
+	}
+	_ = glg.Infof("year collision: appending (%s) to %s (existing year=%q; description score %.3f)", year, mediaFile.Name, dupeYear, score)
 	appendReleaseYear(mediaFile, year)
-	jobLog.Add(fmt.Sprintf("Year collision: renamed to %s (existing year unknown)", mediaFile.OutName()))
+	jobLog.Add(fmt.Sprintf("Year collision: renamed to %s (existing year=%q, description score %.3f)", mediaFile.OutName(), dupeYear, score))
 	return true, true
 }
 
