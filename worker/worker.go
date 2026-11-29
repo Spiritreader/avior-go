@@ -104,14 +104,21 @@ func ProcessJob(dataStore *db.DataStore, client *structs.Client, job *structs.Jo
 	// returns the same matches the later duplicate check would find, unless a
 	// year collision renamed the file (then the new name needs a fresh scan).
 	var duplicates []media.File
+	// year/dupeYear stay in scope for the replacement gate below.
+	year := ""
+	dupeYear := ""
+	// identityProven is true when the descriptions already established that the
+	// recording and the duplicate are the same work.
+	identityProven := false
 	if cfg.Local.YearAwareDupes && !media.HasYearSuffix(mediaFile.Name) {
-		year := mediaFile.ExtractYearFromFile()
+		year = mediaFile.ExtractYearFromFile()
 		if year == "" {
 			// A missing year is no evidence of sameness. The duplicate scan still
 			// runs; identity then rests on the mandatory description comparison.
 			_ = glg.Infof("year-aware dupes: no release year for %s, identity rests on the description", mediaFile.Name)
 		}
-		dupeYear, matches := findDuplicateYear(mediaFile, dataStore)
+		var matches []media.File
+		dupeYear, matches = findDuplicateYear(mediaFile, dataStore)
 		duplicates = matches
 		if len(matches) > 0 {
 			if year != "" && dupeYear == year {
@@ -128,6 +135,8 @@ func ProcessJob(dataStore *db.DataStore, client *structs.Client, job *structs.Jo
 				}
 				if renamed {
 					duplicates = nil // name changed, previous matches are stale
+				} else {
+					identityProven = true
 				}
 			}
 		}
@@ -224,57 +233,78 @@ func ProcessJob(dataStore *db.DataStore, client *structs.Client, job *structs.Jo
 				return
 			}
 
-			// if dupe file is eligible for replacement, move it to the .obsolete dir
-			obsoleteDir := filepath.Join(cfg.Local.ObsoletePath, consts.OBSOLETE_DIR)
-			var errL error = nil
-			var errM error
-			errM, obsoleteMovedFilePath = moveMediaFile(duplicates[0], obsoleteDir, &moduleName)
-			if errM != nil {
-				// roll back media file move if log move fails to ensure nothing was moved erroneously
-				// map is structured in "original path": "moved path" pairs, so swap directions to move back
-				src := obsoleteMovedFilePath[duplicates[0].Path]
-				errRollback := tools.MoppyFile(src, duplicates[0].Path, true)
-				if errRollback != nil {
-					msg := fmt.Sprintf("failed to roll back media file move for %s, err: %s", src, errRollback)
-					glg.Error(msg)
-					jobLog.Add(fmt.Sprintf("error: %s", msg))
+			// res == REPL: the existing file would be destroyed. The release years
+			// alone are no proof (equal, unknown, or already disproved), so demand
+			// the description comparison before anything is moved.
+			replaceAllowed := true
+			if !identityProven {
+				if year == "" {
+					year = mediaFile.ExtractYearFromFile()
 				}
-			} else {
-				errL, obsoleteMovedLogPaths = moveLogs(duplicates[0], obsoleteDir, &moduleName)
-				if errL != nil {
-					// roll back log move if media file move fails to ensure nothing was moved erroneously
-					// map is structured in "original path": "moved path" pairs, so swap directions to move back
-					for dst, src := range obsoleteMovedLogPaths {
-						errRollback := tools.MoppyFile(src, dst, true)
-						if errRollback != nil {
-							msg := fmt.Sprintf("failed to roll back media file move for %s, err: %s", src, errRollback)
-							glg.Error(msg)
-							jobLog.Add(fmt.Sprintf("error: %s", msg))
-						}
-					}
+				renamed, ok := decideDuplicateIdentity(jobLog, mediaFile, duplicates[0], year, dupeYear)
+				if !ok {
+					return
+				}
+				if renamed {
+					replaceAllowed = false
+					jobLog.Add("Replacement withheld: existing file is a different work; encoding the recording under its new name")
+					_ = glg.Infof("replacement withheld for %s: different work, encoding as %s", mediaFile.Name, mediaFile.OutName())
 				}
 			}
 
-			// cancel operation if any move failed
-			if errM != nil || errL != nil {
-				msg := "can't continue without moving duplicate files, skipping job"
-				_ = glg.Error(msg)
-				jobLog.Add("error:")
+			if replaceAllowed {
+				// if dupe file is eligible for replacement, move it to the .obsolete dir
+				obsoleteDir := filepath.Join(cfg.Local.ObsoletePath, consts.OBSOLETE_DIR)
+				var errL error = nil
+				var errM error
+				errM, obsoleteMovedFilePath = moveMediaFile(duplicates[0], obsoleteDir, &moduleName)
 				if errM != nil {
-					jobLog.Add(fmt.Sprintf("error: %s", errM.Error()))
+					// roll back media file move if log move fails to ensure nothing was moved erroneously
+					// map is structured in "original path": "moved path" pairs, so swap directions to move back
+					src := obsoleteMovedFilePath[duplicates[0].Path]
+					errRollback := tools.MoppyFile(src, duplicates[0].Path, true)
+					if errRollback != nil {
+						msg := fmt.Sprintf("failed to roll back media file move for %s, err: %s", src, errRollback)
+						glg.Error(msg)
+						jobLog.Add(fmt.Sprintf("error: %s", msg))
+					}
+				} else {
+					errL, obsoleteMovedLogPaths = moveLogs(duplicates[0], obsoleteDir, &moduleName)
+					if errL != nil {
+						// roll back log move if media file move fails to ensure nothing was moved erroneously
+						// map is structured in "original path": "moved path" pairs, so swap directions to move back
+						for dst, src := range obsoleteMovedLogPaths {
+							errRollback := tools.MoppyFile(src, dst, true)
+							if errRollback != nil {
+								msg := fmt.Sprintf("failed to roll back media file move for %s, err: %s", src, errRollback)
+								glg.Error(msg)
+								jobLog.Add(fmt.Sprintf("error: %s", msg))
+							}
+						}
+					}
 				}
-				if errL != nil {
-					jobLog.Add(fmt.Sprintf("error: %s", errL.Error()))
+
+				// cancel operation if any move failed
+				if errM != nil || errL != nil {
+					msg := "can't continue without moving duplicate files, skipping job"
+					_ = glg.Error(msg)
+					jobLog.Add("error:")
+					if errM != nil {
+						jobLog.Add(fmt.Sprintf("error: %s", errM.Error()))
+					}
+					if errL != nil {
+						jobLog.Add(fmt.Sprintf("error: %s", errL.Error()))
+					}
+					jobLog.Add(msg)
+					appendJobTemplate(*job, jobLog, false)
+					writeSkippedLog(mediaFile, jobLog, false)
+					return
 				}
-				jobLog.Add(msg)
-				appendJobTemplate(*job, jobLog, false)
-				writeSkippedLog(mediaFile, jobLog, false)
-				return
+				// when everything is successful, set the redirect dir to the dupe dir so the media file encode
+				// destination is the same as the dupe file
+				duplicateDir := filepath.Dir(duplicates[0].Path)
+				redirectDir = &duplicateDir
 			}
-			// when everything is successful, set the redirect dir to the dupe dir so the media file encode
-			// destination is the same as the dupe file
-			duplicateDir := filepath.Dir(duplicates[0].Path)
-			redirectDir = &duplicateDir
 		}
 	}
 
