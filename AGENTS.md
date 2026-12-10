@@ -132,8 +132,29 @@ plot extraction, LLM prompts, model mapping and LLM instance selection
   from movie_nfo_lib"). Keep it consistent with the library; do not copy that
   pattern for new functionality.
 
+## Filesystem mutations in the media library
+
+Renames, moves and deletes of media files are irreversible and have already
+produced wrong names. They are gated:
+
+1. **Never derive a target name by hand.** Target names come from the production
+   code path: `media.File.trimName()` + `OutName()` (and `appendReleaseYear` only
+   for a proven year collision). Filenames, `.txt` fields or documentation are
+   never a substitute for executing that code.
+2. **Compute, then show, then apply.** Before touching any file, run a temporary
+   test inside package `media` (or the running system) that prints the computed
+   `OutName()` per file, with the live `name_exclude`/`sub_exclude` lists from
+   MongoDB. Paste that output into the reply and list `old → new` as a table.
+3. **Check collisions** against the target directory before the first `mv`.
+4. Rename the video and every sibling (`.mkv`, `.txt`, `.log`, `.nfo`,
+   `.plot.txt`, artwork) with the same base name; never leave mixed bases.
+5. Anything that cannot be computed this way is reported as undecidable instead
+   of being guessed.
+
 ## Never do
 
+- Do not rename or move library files using a name you inferred instead of
+  computed with `trimName`/`OutName` — that is exactly how wrong names happened.
 - Do not port `movie_nfo_lib` logic into Go, and do not duplicate it inside an
   adapter — call the library. Divergent copies have caused wrong duplicate
   decisions before.
