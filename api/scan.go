@@ -138,6 +138,7 @@ func modifyScanJob(w http.ResponseWriter, r *http.Request, mode string) {
 		return
 	}
 	if err := validateScanJob(&job); err != nil {
+		_ = glg.Warnf("invalid scan job %q: %s", job.Name, err)
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(err.Error())
 		return
