@@ -18,6 +18,7 @@ type ScanJob struct {
 	Filetypes         []string        `bson:"Filetypes"`
 	IgnoredFiletypes  []string        `bson:"IgnoredFiletypes"`
 	MinAgeDays        int             `bson:"MinAgeDays"`
+	DeleteIgnored     bool            `bson:"DeleteIgnored"`
 	Cron              string          `bson:"Cron,omitempty"`
 	Enabled           bool            `bson:"Enabled"`
 }
@@ -35,6 +36,7 @@ type ScanRun struct {
 	SkippedIgnored int            `bson:"SkippedIgnored"`
 	SkippedTooNew  int            `bson:"SkippedTooNew"`
 	SkippedExists  int            `bson:"SkippedExists"`
+	DeletedIgnored int            `bson:"DeletedIgnored"`
 	Inserted       int            `bson:"Inserted"`
 	Distribution   map[string]int `bson:"Distribution,omitempty"`
 	Error          string         `bson:"Error,omitempty"`

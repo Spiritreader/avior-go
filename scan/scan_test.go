@@ -134,3 +134,31 @@ func TestFileTitlesFromTxtAndFallback(t *testing.T) {
 		t.Fatalf("fallback fileTitles = %q/%q", name, sub)
 	}
 }
+
+func TestExistingIgnored(t *testing.T) {
+	dir := t.TempDir()
+	media := filepath.Join(dir, "Film_2026.ts")
+	if err := os.WriteFile(media, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := existingIgnored(media, []string{"INFO.log"})
+	if len(got) != 0 {
+		t.Fatalf("without sidecar got %v, want none", got)
+	}
+	sidecar := media + ".INFO.log"
+	if err := os.WriteFile(sidecar, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got = existingIgnored(media, []string{"INFO.log"})
+	if len(got) != 1 || got[0] != sidecar {
+		t.Fatalf("with sidecar got %v, want [%s]", got, sidecar)
+	}
+	// directories never count
+	dirMedia := filepath.Join(dir, "Dir_2026.ts")
+	if err := os.Mkdir(dirMedia+".INFO.log", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := existingIgnored(dirMedia, []string{"INFO.log"}); len(got) != 0 {
+		t.Fatalf("directory sidecar got %v, want none", got)
+	}
+}

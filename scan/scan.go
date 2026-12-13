@@ -147,16 +147,23 @@ func (s *Service) execute(run *structs.ScanRun, def *structs.ScanJob) {
 		run.Found++
 		path := filepath.Join(def.Path, entry.Name())
 
-		ignored := false
-		for _, suffix := range def.IgnoredFiletypes {
-			if _, err := os.Stat(path + "." + suffix); err == nil {
-				ignored = true
-				break
+		siblings := existingIgnored(path, def.IgnoredFiletypes)
+		if len(siblings) > 0 {
+			if !def.DeleteIgnored {
+				run.SkippedIgnored++
+				continue
 			}
-		}
-		if ignored {
-			run.SkippedIgnored++
-			continue
+			// The definition asks for the blocking sidecars (typically
+			// *.INFO.log from a previous avior-go run) to be removed so the
+			// recording can be queued; delete them right before inserting.
+			for _, sibling := range siblings {
+				if err := os.Remove(sibling); err != nil {
+					_ = glg.Warnf("scan job %s: could not delete %s: %s", def.Name, sibling, err)
+					continue
+				}
+				run.DeletedIgnored++
+				_ = glg.Infof("scan job %s: deleted %s", def.Name, sibling)
+			}
 		}
 
 		if def.MinAgeDays > 0 {
@@ -197,8 +204,8 @@ func (s *Service) execute(run *structs.ScanRun, def *structs.ScanJob) {
 		run.Distribution[client.Name]++
 		run.Inserted++
 	}
-	_ = glg.Infof("scan job %s finished: found=%d ignored=%d tooNew=%d exists=%d inserted=%d",
-		def.Name, run.Found, run.SkippedIgnored, run.SkippedTooNew, run.SkippedExists, run.Inserted)
+	_ = glg.Infof("scan job %s finished: found=%d ignored=%d deletedIgnored=%d tooNew=%d exists=%d inserted=%d",
+		def.Name, run.Found, run.SkippedIgnored, run.DeletedIgnored, run.SkippedTooNew, run.SkippedExists, run.Inserted)
 	s.finish(run, "ok", "")
 }
 
@@ -272,6 +279,20 @@ func pickClient(targets []target, counts map[string]int) *structs.Client {
 		i = groupEnd
 	}
 	return nil
+}
+
+// existingIgnored returns the present sidecar files of a recording for the
+// configured ignored suffixes (e.g. path + ".INFO.log"). Directories never
+// count, so the delete path can never remove one.
+func existingIgnored(path string, suffixes []string) []string {
+	var found []string
+	for _, suffix := range suffixes {
+		sibling := path + "." + suffix
+		if info, err := os.Stat(sibling); err == nil && !info.IsDir() {
+			found = append(found, sibling)
+		}
+	}
+	return found
 }
 
 func normalizedSet(values []string, fallback ...string) map[string]bool {
