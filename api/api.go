@@ -155,6 +155,13 @@ func startHttpServer(port int) *http.Server {
 	router.HandleFunc("/clients/", updateClient).Methods("PUT")
 	router.HandleFunc("/clients/{id}/", deleteClient).Methods("DELETE")
 
+	router.HandleFunc("/scan-jobs/", getScanJobs).Methods("GET")
+	router.HandleFunc("/scan-jobs/", insertScanJob).Methods("POST")
+	router.HandleFunc("/scan-jobs/", updateScanJob).Methods("PUT")
+	router.HandleFunc("/scan-jobs/{id}/", deleteScanJob).Methods("DELETE")
+	router.HandleFunc("/scan-jobs/{id}/run/", runScanJob).Methods("POST")
+	router.HandleFunc("/scan-runs/", getScanRuns).Methods("GET")
+
 	router.HandleFunc("/shutdown/", requestStop).Methods("PUT")
 	router.HandleFunc("/resume/", resume).Methods("PUT")
 	router.HandleFunc("/pause/", pause).Methods("PUT")

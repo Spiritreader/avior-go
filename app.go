@@ -13,6 +13,7 @@ import (
 	"github.com/Spiritreader/avior-go/db"
 	"github.com/Spiritreader/avior-go/globalstate"
 	"github.com/Spiritreader/avior-go/redis"
+	"github.com/Spiritreader/avior-go/scan"
 	"github.com/Spiritreader/avior-go/tools"
 	"github.com/Spiritreader/avior-go/worker"
 	"github.com/kpango/glg"
@@ -207,6 +208,10 @@ func runService(ctx context.Context, wg *sync.WaitGroup, cancel context.CancelFu
 	if err != nil {
 		_ = glg.Info("signed in %s", client.Name)
 	}
+
+	// directory scanner: runs the definitions bound to this instance
+	scan.Init(dataStore, client)
+	go scan.Default.StartScheduler(ctx)
 
 MainLoop:
 	for {
