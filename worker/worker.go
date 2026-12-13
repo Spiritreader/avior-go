@@ -129,14 +129,14 @@ func ProcessJob(dataStore *db.DataStore, client *structs.Client, job *structs.Jo
 				// descriptions abort the job instead of falling through to the
 				// quality modules.
 				_ = glg.Infof("year-aware dupes: description comparison required (new year=%q, existing year=%q)", year, dupeYear)
-				renamed, ok := decideDuplicateIdentity(jobLog, mediaFile, matches[0], year, dupeYear)
+				renamed, proven, ok := decideDuplicateIdentity(jobLog, mediaFile, matches[0], year, dupeYear)
 				if !ok {
 					return
 				}
 				if renamed {
 					duplicates = nil // name changed, previous matches are stale
 				} else {
-					identityProven = true
+					identityProven = proven
 				}
 			}
 		}
@@ -241,7 +241,7 @@ func ProcessJob(dataStore *db.DataStore, client *structs.Client, job *structs.Jo
 				if year == "" {
 					year = mediaFile.ExtractYearFromFile()
 				}
-				renamed, ok := decideDuplicateIdentity(jobLog, mediaFile, duplicates[0], year, dupeYear)
+				renamed, proven, ok := decideDuplicateIdentity(jobLog, mediaFile, duplicates[0], year, dupeYear)
 				if !ok {
 					return
 				}
@@ -249,6 +249,12 @@ func ProcessJob(dataStore *db.DataStore, client *structs.Client, job *structs.Jo
 					replaceAllowed = false
 					jobLog.Add("Replacement withheld: existing file is a different work; encoding the recording under its new name")
 					_ = glg.Infof("replacement withheld for %s: different work, encoding as %s", mediaFile.Name, mediaFile.OutName())
+				} else if !proven {
+					// No identity proof exists (e.g. both descriptions are
+					// missing for metadata-less channels). Replacing the
+					// existing file is refused; the job stays retryable.
+					abortIdentityDecision(mediaFile, jobLog, "Replacement withheld: identity cannot be proven (descriptions missing); job aborted without moving source")
+					return
 				}
 			}
 
@@ -843,39 +849,48 @@ func libraryDescription(path string) (string, error) {
 
 // decideDuplicateIdentity resolves a same-name duplicate whose release years do
 // not settle identity (they differ, or one is missing). The description
-// comparison is mandatory: when either description is unavailable, or the LLM
-// comparison fails, the job is aborted and the source stays where it is. A
-// different plot means a different work: the new recording gets its release year
-// appended so it is encoded under its own name. renamed reports whether the name
-// changed; ok is false when the job must stop.
-func decideDuplicateIdentity(jobLog *joblog.Data, mediaFile *media.File, existing media.File, year, dupeYear string) (renamed bool, ok bool) {
+// comparison is mandatory: when exactly one description is unavailable, or the
+// LLM comparison fails, the job is aborted and the source stays where it is.
+// When both descriptions are missing (channels without EPG text), identity
+// cannot be decided either way: the job continues to the quality modules with
+// proven=false, and an actual replacement is refused later. A different plot
+// means a different work: the new recording gets its release year appended so
+// it is encoded under its own name. renamed reports whether the name changed;
+// proven reports whether the descriptions established sameness; ok is false
+// when the job must stop.
+func decideDuplicateIdentity(jobLog *joblog.Data, mediaFile *media.File, existing media.File, year, dupeYear string) (renamed bool, proven bool, ok bool) {
 	if err := existing.Update(); err != nil {
 		_ = glg.Warnf("could not read existing duplicate metadata: %s", err)
 	}
 	left, right := descriptionFor(*mediaFile), descriptionFor(existing)
+	if left == "" && right == "" {
+		_ = glg.Infof("year-aware dupes: both descriptions missing for %s, identity unproven; continuing to duplicate quality checks", mediaFile.Name)
+		jobLog.Add("Description comparison not possible (both descriptions missing); identity unproven, continuing duplicate quality checks")
+		return false, false, true
+	}
 	if left == "" || right == "" {
 		abortIdentityDecision(mediaFile, jobLog, fmt.Sprintf("Description comparison not possible (new description present=%t, existing present=%t); job aborted without moving source", left != "", right != ""))
-		return false, false
+		return false, false, false
 	}
 	sameDescription, score, reason, err := compareDescriptions(left, right)
 	if err != nil {
 		abortIdentityDecision(mediaFile, jobLog, fmt.Sprintf("Description comparison failed; job aborted without moving source: %s", reason))
-		return false, false
+		return false, false, false
 	}
 	jobLog.Add(fmt.Sprintf("Description comparison: score %.3f; content matched=%t; %s", score, sameDescription, reason))
 	if sameDescription {
 		_ = glg.Infof("year-aware dupes: descriptions identify existing content (score %.3f); keeping original name", score)
 		jobLog.Add("Year-aware decision: same content; keeping original name and continuing duplicate quality checks")
-		return false, true
+		return false, true, true
 	}
 	if year == "" {
 		abortIdentityDecision(mediaFile, jobLog, fmt.Sprintf("Different content but no release year to suffix (existing year=%q); job aborted without moving source", dupeYear))
-		return false, false
+		return false, false, false
 	}
 	_ = glg.Infof("year collision: appending (%s) to %s (existing year=%q; description score %.3f)", year, mediaFile.Name, dupeYear, score)
 	appendReleaseYear(mediaFile, year)
 	jobLog.Add(fmt.Sprintf("Year collision: renamed to %s (existing year=%q, description score %.3f)", mediaFile.OutName(), dupeYear, score))
-	return true, true
+	return true, false, true
 }
 
 // abortIdentityDecision records why duplicate identity could not be resolved and

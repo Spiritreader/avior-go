@@ -314,3 +314,39 @@ func TestCopyNfoSidecarWithoutSource(t *testing.T) {
 		t.Errorf("no sidecar expected when the source has none, stat err = %v", err)
 	}
 }
+
+// Metadata-less channels (e.g. ANIXE) leave Description= empty on both sides.
+// Identity then cannot be decided either way: the job must continue to the
+// quality modules with proven=false (a later replacement is still refused),
+// while a one-sided description remains an abort.
+func TestDecideDuplicateIdentityBothDescriptionsMissing(t *testing.T) {
+	dir := t.TempDir()
+	newPath := filepath.Join(dir, "Film_2026.ts")
+	existingPath := filepath.Join(dir, "Film.mkv")
+	for _, p := range []string{newPath, existingPath} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	txt := "[0]\nTitle=Film\nInfo=\nDescription=\n"
+	for _, p := range []string{newPath, existingPath} {
+		sidecar := p[:len(p)-len(filepath.Ext(p))] + ".txt"
+		if err := os.WriteFile(sidecar, []byte(txt), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mediaFile := &media.File{Path: newPath, Name: "Film"}
+	existing := media.File{Path: existingPath, Name: "Film"}
+	renamed, proven, ok := decideDuplicateIdentity(new(joblog.Data), mediaFile, existing, "", "")
+	if renamed || proven || !ok {
+		t.Fatalf("both missing: renamed=%t proven=%t ok=%t, want false/false/true", renamed, proven, ok)
+	}
+
+	// one-sided description still aborts
+	mediaFile.MetadataLog = []string{"Description=Ein langer Plot ueber eine Familie."}
+	renamed, proven, ok = decideDuplicateIdentity(new(joblog.Data), mediaFile, existing, "", "")
+	if renamed || proven || ok {
+		t.Fatalf("one-sided missing: renamed=%t proven=%t ok=%t, want false/false/false", renamed, proven, ok)
+	}
+}
