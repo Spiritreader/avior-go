@@ -259,6 +259,11 @@ func ProcessJob(dataStore *db.DataStore, client *structs.Client, job *structs.Jo
 			}
 
 			if replaceAllowed {
+				// A replacement takes over the variant name of the file it
+				// replaces: a quality-suffixed duplicate ("(720p, 5.1)") must be
+				// re-encoded under that same suffix, otherwise the bare base name
+				// collides with the other version kept beside it.
+				mediaFile.QualitySuffix = media.QualitySuffixFromName(filepath.Base(duplicates[0].Path))
 				// if dupe file is eligible for replacement, move it to the .obsolete dir
 				obsoleteDir := filepath.Join(cfg.Local.ObsoletePath, consts.OBSOLETE_DIR)
 				var errL error = nil

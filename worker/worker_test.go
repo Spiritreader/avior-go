@@ -350,3 +350,27 @@ func TestDecideDuplicateIdentityBothDescriptionsMissing(t *testing.T) {
 		t.Fatalf("one-sided missing: renamed=%t proven=%t ok=%t, want false/false/false", renamed, proven, ok)
 	}
 }
+
+// A kept-both variant "(720p, 5.1)" next to the base version: when the
+// quality-suffixed duplicate is replaced, the new encode must reuse that
+// variant name instead of the bare base name (which would collide with the
+// base version kept beside it).
+func TestReplacementInheritsQualityVariantName(t *testing.T) {
+	duplicates := []media.File{
+		{Path: filepath.Join("FilmeHD2", "The Straight Story - Eine wahre Geschichte.mkv")},
+		{Path: filepath.Join("FilmeHD2", "The Straight Story - Eine wahre Geschichte (720p, 5.1).mkv")},
+	}
+	file := media.File{
+		Name:        "The Straight Story - Eine wahre Geschichte",
+		Resolution:  media.Resolution{Value: "1280x720"},
+		AudioFormat: media.MULTI,
+	}
+	preferExactQualityDuplicate(duplicates, file, ".mkv")
+	if filepath.Base(duplicates[0].Path) != "The Straight Story - Eine wahre Geschichte (720p, 5.1).mkv" {
+		t.Fatalf("preferred duplicate = %q", duplicates[0].Path)
+	}
+	file.QualitySuffix = media.QualitySuffixFromName(filepath.Base(duplicates[0].Path))
+	if got, want := file.OutName()+".mkv", filepath.Base(duplicates[0].Path); got != want {
+		t.Fatalf("replacement output = %q, want %q", got, want)
+	}
+}

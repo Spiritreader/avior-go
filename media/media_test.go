@@ -252,3 +252,19 @@ func TestQualitySuffixForUncertainMulti(t *testing.T) {
 		t.Errorf("OutName = %q, want %q", got, "Little Big Man (720p, 5.1)")
 	}
 }
+
+func TestQualitySuffixFromName(t *testing.T) {
+	cases := []struct{ name, want string }{
+		{"The Straight Story - Eine wahre Geschichte (720p, 5.1).mkv", "720p, 5.1"},
+		{"Slumdog Millionär (720p, STEREO).mkv", "720p, STEREO"},
+		{"Der Schut (1080p).mkv", "1080p"},
+		{"The Straight Story - Eine wahre Geschichte.mkv", ""},
+		// a release year is not a quality suffix
+		{"Die Löwin (2024).mkv", ""},
+	}
+	for _, tc := range cases {
+		if got := QualitySuffixFromName(tc.name); got != tc.want {
+			t.Errorf("QualitySuffixFromName(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

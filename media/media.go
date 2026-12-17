@@ -285,6 +285,21 @@ func StripNamePatterns(stem string, patterns []string) string {
 
 var qualitySuffixPattern = regexp.MustCompile(`(?i)\s+\((?:\d+p|stereo|5\.1)(?:,\s*(?:\d+p|stereo|5\.1))*\)$`)
 
+// QualitySuffixFromName returns the quality variant suffix of a file name
+// ("The Straight Story (720p, 5.1).mkv" -> "720p, 5.1"), or "" when the name
+// has none. Used so a replacement is encoded under the same variant name as
+// the duplicate it replaces instead of the bare base name.
+func QualitySuffixFromName(name string) string {
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	loc := qualitySuffixPattern.FindStringIndex(stem)
+	if loc == nil {
+		return ""
+	}
+	inner := strings.TrimSpace(stem[loc[0]:loc[1]])
+	inner = strings.TrimSuffix(strings.TrimPrefix(inner, "("), ")")
+	return strings.TrimSpace(inner)
+}
+
 // DuplicateKeyFor resolves the comparison key for a file name: known patterns
 // (framing prefixes, module suffixes) are stripped from the base name before
 // the alphanumeric key is built. The extension is removed first so patterns can
