@@ -42,7 +42,10 @@ func modifyConfig(w http.ResponseWriter, r *http.Request) {
 	cfg.Update(*configNew)
 	_ = config.Save()
 	redis.AutoManage(prevRedisCfg)
+	w.WriteHeader(http.StatusOK)
 	encoder := json.NewEncoder(w)
+	send := config.Instance().Local
+	send.DatabaseURL = ""
 	encoder.SetIndent("", " ")
-	_ = encoder.Encode(config.Instance())
+	_ = encoder.Encode(send)
 }

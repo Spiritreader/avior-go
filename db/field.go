@@ -39,12 +39,12 @@ func (ds *DataStore) InsertFields(collection *mongo.Collection, fields *[]struct
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	insAmt, err := collection.InsertMany(ctx, fieldSlice)
-	for idx, id := range insAmt.InsertedIDs {
-		(*fields)[idx].ID = id.(bson.ObjectID)
-	}
 	if err != nil {
 		_ = glg.Errorf("could not insert documents into %s: %s", collection.Name(), err)
 		return err
+	}
+	for idx, id := range insAmt.InsertedIDs {
+		(*fields)[idx].ID = id.(bson.ObjectID)
 	}
 	_ = glg.Infof("insertd %d documents from %s", len(insAmt.InsertedIDs), collection.Name())
 	return nil

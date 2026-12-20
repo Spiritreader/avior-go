@@ -459,6 +459,9 @@ func (f *File) getLength() {
 			if startIndex != -1 && endIndex != -1 {
 				slice := strings.Trim(line[startIndex+1:endIndex], " ")
 				time := strings.Split(slice, ":")
+				if len(time) < 2 {
+					continue
+				}
 				hours, _ := strconv.ParseInt(time[0], 10, 32)
 				minutes, _ := strconv.ParseInt(time[1], 10, 32)
 				f.RecordedLength = int(minutes + (hours * 60))
@@ -469,6 +472,9 @@ func (f *File) getLength() {
 		if strings.Contains(line, "Duration=") {
 			slice := strings.Split(line, "=")[1]
 			time := strings.Split(slice, ":")
+			if len(time) < 2 {
+				continue
+			}
 			hours, _ := strconv.ParseInt(time[0], 10, 32)
 			minutes, _ := strconv.ParseInt(time[1], 10, 32)
 			f.Length = int(minutes + (hours * 60))
@@ -527,6 +533,7 @@ func (f *File) trimName() {
 
 // reads both log files and updates the struct
 func (f *File) readLogs() error {
+	f.TunerLog, f.MetadataLog, f.LogPaths = nil, nil, nil
 	stem := strings.TrimSuffix(f.Path, filepath.Ext(f.Path))
 	tunerLogPath := stem + ".log"
 	metadataLogPath := stem + ".txt"
@@ -534,8 +541,7 @@ func (f *File) readLogs() error {
 
 	mErr := readFileContent(&f.MetadataLog, metadataLogPath)
 	if err := readFileContent(&f.TunerLog, tunerLogPath); err != nil {
-		var pe *os.PathError
-		if err == os.ErrNotExist || errors.As(err, &pe) {
+		if errors.Is(err, os.ErrNotExist) {
 			for _, legacyLogPath := range legacyLogPaths {
 				if err := readFileContent(&f.TunerLog, legacyLogPath); err == nil {
 					_ = glg.Logf("legacy log file detected: %s", legacyLogPath)

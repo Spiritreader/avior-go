@@ -14,9 +14,17 @@ import (
 func getAllClients(w http.ResponseWriter, r *http.Request) {
 	_ = glg.Log("endpoint hit: all clients")
 	clients, err := aviorDb.GetClients()
+	writeClientList(w, clients, err)
+}
+
+func writeClientList(w http.ResponseWriter, clients []structs.Client, err error) {
 	if err != nil {
 		_ = glg.Errorf("error getting all clients, %s", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(err.Error())
+		return
 	}
+	w.WriteHeader(http.StatusOK)
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", " ")
 	_ = encoder.Encode(clients)
@@ -37,7 +45,6 @@ func updateClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 }
-
 
 func deleteClient(w http.ResponseWriter, r *http.Request) {
 	_ = glg.Log("endpoint hit: delete client")

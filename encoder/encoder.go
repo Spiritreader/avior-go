@@ -20,7 +20,6 @@ import (
 	"github.com/Spiritreader/avior-go/tools"
 	"github.com/kpango/glg"
 	"github.com/rs/xid"
-
 )
 
 type Stats struct {
@@ -295,7 +294,9 @@ func parseOut(line string, customDuration bool) (fileExists bool) {
 		if val, ok := statMap[timeToken]; ok {
 			cutIdx := strings.Index(val, ".")
 			if cutIdx != -1 {
-				state.Encoder.Position, _ = time.Parse("15:04:05", val)
+				// ffmpeg reports the position as e.g. 00:00:11.07; the
+				// fractional seconds are not part of the 15:04:05 layout
+				state.Encoder.Position, _ = time.Parse("15:04:05", val[:cutIdx])
 			}
 		}
 		if val, ok := statMap[bitrateToken]; ok {

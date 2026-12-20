@@ -60,7 +60,7 @@ func (s *AudioModule) Run(files ...media.File) (string, string, string) {
 		if new.AudioFormat == media.MULTI && duplicate.AudioFormat == media.STEREO {
 			return s.Name(), REPL, fmt.Sprintf("new file better: n:%s vs o:%s",
 				new.AudioFormat.String(), duplicate.AudioFormat.String())
-		} else if duplicate.AudioFormat == media.MULTI_MAYBE && new.AudioFormat == media.STEREO_MAYBE {
+		} else if duplicate.AudioFormat == media.MULTI && new.AudioFormat == media.STEREO {
 			return s.Name(), DISC, fmt.Sprintf("old file better n:%s vs o:%s",
 				new.AudioFormat.String(), duplicate.AudioFormat.String())
 		}

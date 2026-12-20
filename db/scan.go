@@ -118,6 +118,46 @@ func (ds *DataStore) FinishScanRun(run *structs.ScanRun) error {
 	return err
 }
 
+// AbortStaleScanRuns marks unfinished runs owned by this instance as errors.
+func (ds *DataStore) AbortStaleScanRuns(own bson.ObjectID) error {
+	jobs, err := ds.GetScanJobs()
+	if err != nil {
+		return err
+	}
+	jobIDs := make([]bson.ObjectID, 0, len(jobs))
+	for _, job := range jobs {
+		if job.ExecutingClientID == own {
+			jobIDs = append(jobIDs, job.ID)
+		}
+	}
+	if len(jobIDs) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	update := bson.M{"$set": bson.M{
+		"FinishedAt": time.Now(),
+		"Status":     "error",
+		"Error":      "aborted: instance restarted",
+	}}
+	result, err := ds.Db().Collection(scanRunsCollection).UpdateMany(ctx, runningScanRunsFilter(jobIDs), update)
+	if err != nil {
+		_ = glg.Errorf("could not abort stale scan runs: %s", err)
+		return err
+	}
+	if result.ModifiedCount > 0 {
+		_ = glg.Warnf("aborted %d stale scan run(s) for instance %s", result.ModifiedCount, own.Hex())
+	}
+	return nil
+}
+
+func runningScanRunsFilter(jobIDs []bson.ObjectID) bson.M {
+	return bson.M{
+		"ScanJobID": bson.M{"$in": jobIDs},
+		"Status":    "running",
+	}
+}
+
 // GetScanRuns returns recent runs, newest first. scanJobID == Nil returns all.
 func (ds *DataStore) GetScanRuns(scanJobID bson.ObjectID, limit int64) ([]structs.ScanRun, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

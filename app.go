@@ -203,11 +203,8 @@ func runService(ctx context.Context, wg *sync.WaitGroup, cancel context.CancelFu
 		return
 	}
 
-	// sign in current machine and start loop
-	err = dataStore.SignInClient(client)
-	if err != nil {
-		_ = glg.Info("signed in %s", client.Name)
-	}
+	// sign in current machine and start loop; SignInClient logs success itself
+	_ = dataStore.SignInClient(client)
 
 	// directory scanner: runs the definitions bound to this instance
 	scan.Init(dataStore, client)

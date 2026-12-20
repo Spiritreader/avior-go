@@ -132,8 +132,8 @@ func modifyScanJob(w http.ResponseWriter, r *http.Request, mode string) {
 	reqBody, _ := io.ReadAll(r.Body)
 	var job structs.ScanJob
 	if err := json.Unmarshal(reqBody, &job); err != nil {
-		_ = glg.Errorf("could not unmarshal scan job %+v: %s", string(reqBody), err)
-		w.WriteHeader(http.StatusInternalServerError)
+		_ = glg.Warnf("could not unmarshal scan job %+v: %s", string(reqBody), err)
+		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(err.Error())
 		return
 	}

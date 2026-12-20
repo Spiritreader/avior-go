@@ -5,7 +5,7 @@ Thin runtime adapter like compare.py: no parsing logic lives here, so every
 consumer (avior-go, add_rating_ui) reads logs with the same implementation.
 
 Input (stdin):  {"base_path": "/media/tv/DokHD/Chamaeleon"}
-Output (stdout): {"description": "..."}
+Output (stdout): {"title": "...", "info": "...", "description": "..."}
 """
 from __future__ import annotations
 
@@ -24,8 +24,12 @@ def main() -> int:
             raise ValueError("base_path must be a non-empty string")
         with contextlib.redirect_stdout(sys.stderr):
             metadata = extract_txt_metadata(base_path) or {}
-        description = metadata.get("description") or ""
-        json.dump({"description": str(description)}, sys.stdout, ensure_ascii=False)
+        response = {
+            "title": str(metadata.get("title") or ""),
+            "info": str(metadata.get("info_line") or ""),
+            "description": str(metadata.get("description") or ""),
+        }
+        json.dump(response, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")
         return 0
     except Exception as exc:

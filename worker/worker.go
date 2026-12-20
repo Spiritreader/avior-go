@@ -39,23 +39,24 @@ func translatePath(path string, mappings map[string]string) string {
 	if len(mappings) == 0 || path == "" {
 		return path
 	}
-	// Normalize the input to backslash form so both / and \ separators compare equal.
+	// Normalize the input to backslash form so both / and \\ separators compare equal.
 	normalized := strings.ReplaceAll(path, "/", "\\")
 	// Build normalized-key -> original-key index once.
 	normToOrig := make(map[string]string, len(mappings))
-	for orig, _ := range mappings {
-		k := strings.TrimRight(strings.ReplaceAll(orig, "/", "\\"), "\\")
-		if k != "" {
-			normToOrig[k] = orig
+	for orig := range mappings {
+		key := strings.TrimRight(strings.ReplaceAll(orig, "/", "\\"), "\\")
+		if key != "" {
+			normToOrig[key] = orig
 		}
 	}
 	bestKey := ""
 	bestLen := -1
-	for k := range normToOrig {
-		if len(k) > bestLen && len(normalized) >= len(k) &&
-			strings.EqualFold(normalized[:len(k)], k) {
-			bestKey = k
-			bestLen = len(k)
+	for key := range normToOrig {
+		if len(key) > bestLen && len(normalized) >= len(key) &&
+			strings.EqualFold(normalized[:len(key)], key) &&
+			(len(normalized) == len(key) || normalized[len(key):len(key)+1] == "\\") {
+			bestKey = key
+			bestLen = len(key)
 		}
 	}
 	if bestKey == "" {
@@ -282,15 +283,21 @@ func ProcessJob(dataStore *db.DataStore, client *structs.Client, job *structs.Jo
 				} else {
 					errL, obsoleteMovedLogPaths = moveLogs(duplicates[0], obsoleteDir, &moduleName)
 					if errL != nil {
-						// roll back log move if media file move fails to ensure nothing was moved erroneously
-						// map is structured in "original path": "moved path" pairs, so swap directions to move back
-						for dst, src := range obsoleteMovedLogPaths {
-							errRollback := tools.MoppyFile(src, dst, true)
+						// roll back the log moves performed before the failure,
+						// then the media file move, so the duplicate stays intact
+						for src, dst := range obsoleteMovedLogPaths {
+							errRollback := tools.MoppyFile(dst, src, true)
 							if errRollback != nil {
-								msg := fmt.Sprintf("failed to roll back media file move for %s, err: %s", src, errRollback)
+								msg := fmt.Sprintf("failed to roll back log move for %s, err: %s", src, errRollback)
 								glg.Error(msg)
 								jobLog.Add(fmt.Sprintf("error: %s", msg))
 							}
+						}
+						errRollback := tools.MoppyFile(obsoleteMovedFilePath[duplicates[0].Path], duplicates[0].Path, true)
+						if errRollback != nil {
+							msg := fmt.Sprintf("failed to roll back media file move for %s, err: %s", duplicates[0].Path, errRollback)
+							glg.Error(msg)
+							jobLog.Add(fmt.Sprintf("error: %s", msg))
 						}
 					}
 				}
@@ -620,33 +627,30 @@ func moveMediaFile(file media.File, dstDir string, moduleName *string) (error, m
 //
 // If moduleName is specified, it will be appended to the filename.
 //
-// # Returns the new paths of the file it was moved to as a map of old path to new path
+// # Returns the moves that were actually performed as a map of old path to new path
 //
-// In case of an error, the path of the failed move will still be returned for rollback purposes
+// On error the map contains every move performed before the failure, for rollback purposes
 func moveLogs(file media.File, dstDir string, moduleName *string) (error, map[string]string) {
 	if err := os.MkdirAll(dstDir, 0777); err != nil {
 		_ = glg.Errorf("could not create destination directory %s: %s", dstDir, err)
 		return err, nil
 	}
-	toMovePaths := make(map[string]string)
-	for _, log := range file.LogPaths {
-		logOut := strings.TrimSuffix(filepath.Base(log), filepath.Ext(log))
+	moved := make(map[string]string)
+	for _, src := range file.LogPaths {
+		dst := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
 		if moduleName != nil {
-			logOut += " "
-			logOut += *moduleName
-			logOut += " " + time.Now().Format("2006-01-02 1504")
+			dst += " "
+			dst += *moduleName
+			dst += " " + time.Now().Format("2006-01-02 1504")
 		}
-		logOut += filepath.Ext(log)
-		logOut = filepath.Join(dstDir, logOut)
-		toMovePaths[log] = logOut
-	}
-	for src, dst := range toMovePaths {
-		err := tools.MoppyFile(src, dst, true)
-		if err != nil {
-			return err, map[string]string{src: dst}
+		dst += filepath.Ext(src)
+		dst = filepath.Join(dstDir, dst)
+		if err := tools.MoppyFile(src, dst, true); err != nil {
+			return err, moved
 		}
+		moved[src] = dst
 	}
-	return nil, toMovePaths
+	return nil, moved
 }
 
 // copyNfoSidecar copies the metadata sidecar (.nfo) of an existing library file
@@ -747,15 +751,17 @@ func checkForDuplicates(file *media.File) ([]media.File, error) {
 		libCache.Valid = true
 		libCache.LastUpdate = time.Now()
 		libCache.ScannedPaths = pathsFingerprint
-		cfg.Local.EstimatedLibSize = state.FileWalker.Position
+		if cfg.Local.EstimatedLibSize != state.FileWalker.Position {
+			cfg.Local.EstimatedLibSize = state.FileWalker.Position
+			// save the config file to update the library size
+			_ = config.Save()
+		}
 	} else {
 		_ = glg.Infof("scanning via memcache")
 		state.FileWalker.Directory = "mem cache"
 		matches = append(matches, traverseMemCache(file, libCache)...)
 	}
 	state.FileWalker.Position = 0
-	// save the config file to update the library size
-	_ = config.Save()
 	return matches, nil
 }
 
@@ -810,46 +816,12 @@ func descriptionFor(f media.File) string {
 	if d := media.DescriptionFromMetadata(f.MetadataLog); d != "" {
 		return d
 	}
-	description, err := libraryDescription(f.Path)
+	metadata, err := media.MetadataFromLibrary(f.Path)
 	if err != nil {
 		_ = glg.Warnf("could not extract description for %s: %s", f.Path, err)
 		return ""
 	}
-	return description
-}
-
-// libraryDescription runs the Python adapter that wraps
-// movie_metadata.metadata.extract_txt_metadata, so .txt/.log parsing stays in
-// one place.
-func libraryDescription(path string) (string, error) {
-	script := filepath.Join("/opt/avior-go-llm-compare", "extract_log.py")
-	if adapter := os.Getenv("AVIOR_LLM_ADAPTER"); adapter != "" {
-		script = filepath.Join(filepath.Dir(adapter), "extract_log.py")
-	}
-	basePath := strings.TrimSuffix(path, filepath.Ext(path))
-	reqBody, err := json.Marshal(map[string]string{"base_path": basePath})
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", script)
-	cmd.Stdin = strings.NewReader(string(reqBody) + "\n")
-	out, err := cmd.Output()
-	if err != nil {
-		reason := err.Error()
-		if exitErr, ok := err.(*exec.ExitError); ok && len(exitErr.Stderr) > 0 {
-			reason += ": " + strings.TrimSpace(string(exitErr.Stderr))
-		}
-		return "", fmt.Errorf("log metadata adapter failed: %s", reason)
-	}
-	var response struct {
-		Description string `json:"description"`
-	}
-	if err := json.Unmarshal(out, &response); err != nil {
-		return "", fmt.Errorf("invalid log metadata adapter response: %w", err)
-	}
-	return response.Description, nil
+	return metadata.Description
 }
 
 // decideDuplicateIdentity resolves a same-name duplicate whose release years do

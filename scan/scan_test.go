@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Spiritreader/avior-go/media"
 	"github.com/Spiritreader/avior-go/structs"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -114,24 +115,54 @@ func TestPickClientSkipsOffline(t *testing.T) {
 	}
 }
 
-func TestFileTitlesFromTxtAndFallback(t *testing.T) {
-	dir := t.TempDir()
-	media := filepath.Join(dir, "Film_2026-01-01.ts")
-	if err := os.WriteFile(filepath.Join(dir, "Film_2026-01-01.txt"), []byte("[0]\nTitle=Mein Film\nInfo=Drama Deutschland 2020\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	name, sub := fileTitles(media)
+func TestFileTitlesFromSharedMetadataAndFallback(t *testing.T) {
+	mediaPath := filepath.Join(t.TempDir(), "Film_2026-01-01.ts")
+	metadata := media.LibraryMetadata{Title: "Mein Film", Info: "Drama Deutschland 2020"}
+	name, sub := fileTitlesFromMetadata(mediaPath, metadata)
 	if name != "Mein Film" || sub != "Drama Deutschland 2020" {
-		t.Fatalf("fileTitles = %q/%q", name, sub)
+		t.Fatalf("fileTitlesFromMetadata = %q/%q", name, sub)
 	}
 
-	plain := filepath.Join(dir, "Serie - Folge 1.ts")
-	if err := os.WriteFile(plain, []byte("x"), 0o644); err != nil {
+	plain := filepath.Join(filepath.Dir(mediaPath), "Serie - Folge 1.ts")
+	name, sub = fileTitlesFromMetadata(plain, media.LibraryMetadata{})
+	if name != "Serie" || sub != "Folge 1" {
+		t.Fatalf("fallback fileTitlesFromMetadata = %q/%q", name, sub)
+	}
+}
+
+func TestDeleteIgnoredFilesStopsAfterFailure(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "first.INFO.log")
+	if err := os.WriteFile(first, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	name, sub = fileTitles(plain)
-	if name != "Serie" || sub != "Folge 1" {
-		t.Fatalf("fallback fileTitles = %q/%q", name, sub)
+	blocked := filepath.Join(dir, "blocked.INFO.log")
+	if err := os.Mkdir(blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blocked, "keep"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	last := filepath.Join(dir, "last.INFO.log")
+	if err := os.WriteFile(last, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	deleted, err := deleteIgnoredFiles([]string{first, blocked, last})
+	if err == nil {
+		t.Fatal("deleteIgnoredFiles error = nil, want failure")
+	}
+	if deleted != 1 {
+		t.Fatalf("deleteIgnoredFiles deleted = %d, want 1", deleted)
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Fatalf("first sidecar still exists or stat failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(blocked, "keep")); err != nil {
+		t.Fatalf("blocked sidecar content changed: %v", err)
+	}
+	if _, err := os.Stat(last); err != nil {
+		t.Fatalf("later sidecar should not be touched: %v", err)
 	}
 }
 

@@ -2,6 +2,8 @@ package media
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Spiritreader/avior-go/config"
@@ -18,6 +20,55 @@ func TestSanitize(t *testing.T) {
 	fmt.Printf("contains line: %t\n", contains)
 	contains, _ = testFile.LogsContain([]string{"-c:v hevc_nvenc -preset p7 -tune hq"}, []string{consts.MODULE_NAME_LOGMATCH})
 	fmt.Printf("contains line: %t\n", contains)
+}
+
+func TestReadLogsReplacesPreviouslyReadContents(t *testing.T) {
+	stem := filepath.Join(t.TempDir(), "Film")
+	if err := os.WriteFile(stem+".log", []byte("record log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stem+".txt", []byte("Title=Film\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	file := File{Path: stem + ".mkv"}
+	for range 2 {
+		if err := file.readLogs(); err != nil {
+			t.Fatalf("readLogs returned error: %v", err)
+		}
+	}
+	if len(file.TunerLog) != 1 || len(file.MetadataLog) != 1 || len(file.LogPaths) != 2 {
+		t.Fatalf("readLogs duplicated content: tuner=%d metadata=%d paths=%d", len(file.TunerLog), len(file.MetadataLog), len(file.LogPaths))
+	}
+}
+
+func TestReadLogsDoesNotHidePathErrorWithLegacyLog(t *testing.T) {
+	stem := filepath.Join(t.TempDir(), "Film")
+	if err := os.Mkdir(stem+".log", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stem+".mkv.log", []byte("legacy log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	file := File{Path: stem + ".mkv"}
+	if err := file.readLogs(); err == nil {
+		t.Fatal("readLogs() error = nil, want failure opening the current .log directory")
+	}
+	if file.Legacy() {
+		t.Fatal("readLogs() treated a path error as a missing current log and loaded the legacy log")
+	}
+}
+
+func TestGetLengthIgnoresMalformedDurationLines(t *testing.T) {
+	file := File{
+		TunerLog:    []string{"x (no colon) Stop"},
+		MetadataLog: []string{"Duration="},
+	}
+	file.getLength()
+	if file.RecordedLength != 0 || file.Length != 0 {
+		t.Fatalf("getLength() set malformed durations: recorded=%d length=%d", file.RecordedLength, file.Length)
+	}
 }
 
 func TestAudioParsing(t *testing.T) {
@@ -82,6 +133,16 @@ func TestDuplicateKeyForStripsPrefixes(t *testing.T) {
 
 // Module suffixes appended when a replacement is parked must not hide the
 // duplicate (avior-go: "Name LogMatchModule 2026-09-16 2106.mkv").
+func TestParseLibraryMetadata(t *testing.T) {
+	got, err := parseLibraryMetadata([]byte(`{"title":"Old EPG title","info":"Drama Deutschland 2020","description":"The plot."}`))
+	if err != nil {
+		t.Fatalf("parseLibraryMetadata returned error: %v", err)
+	}
+	if got.Title != "Old EPG title" || got.Info != "Drama Deutschland 2020" || got.Description != "The plot." {
+		t.Fatalf("parseLibraryMetadata = %+v", got)
+	}
+}
+
 func TestDuplicateKeyForStripsModuleSuffix(t *testing.T) {
 	patterns := []string{
 		`\s+logmatchmodule.*$`,

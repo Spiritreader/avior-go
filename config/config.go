@@ -349,8 +349,11 @@ func Save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(globalstate.ReflectionPath(), "config.json"), encoded, 0644); err != nil {
+	path := filepath.Join(globalstate.ReflectionPath(), "config.json")
+	if err := os.WriteFile(path, encoded, 0666); err != nil {
 		return err
 	}
-	return nil
+	// WriteFile does not change the mode of an existing file; every file this
+	// process writes must stay writable for all authorized users (AGENTS.md)
+	return os.Chmod(path, 0666)
 }

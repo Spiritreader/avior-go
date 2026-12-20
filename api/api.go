@@ -112,8 +112,6 @@ func Run(serviceChan chan string, wg *sync.WaitGroup, apiChan chan string, db *d
 	controlChan = serviceChan
 	aviorDb = db
 	_ = glg.Infof("starting api http server")
-	_ = config.LoadLocalFrom("../config.json")
-	_ = config.Save()
 	_ = aviorDb.LoadSharedConfig()
 	cfg := config.Instance()
 	port := 10000 + cfg.Local.Instance

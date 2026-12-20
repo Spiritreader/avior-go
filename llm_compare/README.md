@@ -42,7 +42,7 @@ extension (the library appends `.txt`, `.log`, …):
 Output:
 
 ```json
-{"description":"leben in farbe in griechenland ..."}
+{"title":"Chamäleon","info":"Leben in Farbe","description":"leben in farbe in griechenland ..."}
 ```
 
 The description comes from `movie_metadata.metadata.extract_txt_metadata`; a

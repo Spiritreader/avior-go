@@ -66,8 +66,6 @@ func (ds *DataStore) GetClientForMachine() (*structs.Client, error) {
 	return thisMachine, nil
 }
 
-
-
 // GetClients retrieves all clients that have been registered
 func (ds *DataStore) GetClients() ([]structs.Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -99,6 +97,9 @@ func (ds *DataStore) ModifyClient(client *structs.Client, mode string) error {
 		client.ID = bson.NewObjectID()
 		var res *mongo.InsertOneResult
 		res, err = clientColl.InsertOne(ctx, client)
+		if err != nil {
+			break
+		}
 		client.ID = res.InsertedID.(bson.ObjectID)
 	case consts.UPDATE:
 		_, err = clientColl.ReplaceOne(ctx, bson.M{"_id": client.ID}, client)
@@ -131,7 +132,7 @@ func (ds *DataStore) DeleteClient(clientId string) (int64, error) {
 	}
 }
 
-// Signs out the current machine
+// Signs in the current machine
 func (ds *DataStore) SignInClient(client *structs.Client) error {
 	client.Online = true
 	err := ds.ModifyClient(client, "update")

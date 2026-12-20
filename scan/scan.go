@@ -1,7 +1,6 @@
 package scan
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/Spiritreader/avior-go/consts"
 	"github.com/Spiritreader/avior-go/db"
+	"github.com/Spiritreader/avior-go/media"
 	"github.com/Spiritreader/avior-go/structs"
 	"github.com/kpango/glg"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -148,22 +148,9 @@ func (s *Service) execute(run *structs.ScanRun, def *structs.ScanJob) {
 		path := filepath.Join(def.Path, entry.Name())
 
 		siblings := existingIgnored(path, def.IgnoredFiletypes)
-		if len(siblings) > 0 {
-			if !def.DeleteIgnored {
-				run.SkippedIgnored++
-				continue
-			}
-			// The definition asks for the blocking sidecars (typically
-			// *.INFO.log from a previous avior-go run) to be removed so the
-			// recording can be queued; delete them right before inserting.
-			for _, sibling := range siblings {
-				if err := os.Remove(sibling); err != nil {
-					_ = glg.Warnf("scan job %s: could not delete %s: %s", def.Name, sibling, err)
-					continue
-				}
-				run.DeletedIgnored++
-				_ = glg.Infof("scan job %s: deleted %s", def.Name, sibling)
-			}
+		if len(siblings) > 0 && !def.DeleteIgnored {
+			run.SkippedIgnored++
+			continue
 		}
 
 		if def.MinAgeDays > 0 {
@@ -192,6 +179,20 @@ func (s *Service) execute(run *structs.ScanRun, def *structs.ScanJob) {
 		if client == nil {
 			fail("no eligible target client left for %s", path)
 			return
+		}
+
+		// The definition asks for the blocking sidecars (typically
+		// *.INFO.log from a previous avior-go run) to be removed immediately
+		// before the job is inserted. If any removal fails, leave the source
+		// unqueued so the remaining sidecar cannot block a later retry.
+		deleted, deleteErr := deleteIgnoredFiles(siblings)
+		run.DeletedIgnored += deleted
+		if deleted > 0 {
+			_ = glg.Infof("scan job %s: deleted %d ignored sidecar(s) for %s", def.Name, deleted, path)
+		}
+		if deleteErr != nil {
+			_ = glg.Warnf("scan job %s: could not delete ignored sidecars for %s: %s", def.Name, path, deleteErr)
+			continue
 		}
 
 		name, subtitle := fileTitles(path)
@@ -295,6 +296,19 @@ func existingIgnored(path string, suffixes []string) []string {
 	return found
 }
 
+// deleteIgnoredFiles removes ignored sidecars in order and stops at the first
+// failure. The caller must not queue the media file unless all were removed.
+func deleteIgnoredFiles(paths []string) (int, error) {
+	deleted := 0
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil {
+			return deleted, fmt.Errorf("%s: %w", path, err)
+		}
+		deleted++
+	}
+	return deleted, nil
+}
+
 func normalizedSet(values []string, fallback ...string) map[string]bool {
 	if len(values) == 0 {
 		values = fallback
@@ -309,22 +323,29 @@ func normalizedSet(values []string, fallback ...string) map[string]bool {
 	return out
 }
 
-// fileTitles reads Title=/Info= from the .txt sidecar (avior-dis behaviour).
-// Without a readable .txt the file stem is split at the first " - ".
+// fileTitles uses the shared metadata extractor for current .txt and legacy .log
+// sidecars. When no usable metadata exists, it keeps the filename fallback.
 func fileTitles(mediaPath string) (string, string) {
 	stem := strings.TrimSuffix(mediaPath, filepath.Ext(mediaPath))
-	if f, err := os.Open(stem + ".txt"); err == nil {
-		defer f.Close()
-		var name, subtitle string
-		scanner := bufio.NewScanner(f)
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		for scanner.Scan() {
-			line := scanner.Text()
-			if strings.HasPrefix(line, "Title=") {
-				name = strings.TrimPrefix(line, "Title=")
-			} else if strings.HasPrefix(line, "Info=") {
-				subtitle = strings.TrimPrefix(line, "Info=")
-			}
+	_, txtErr := os.Stat(stem + ".txt")
+	_, logErr := os.Stat(stem + ".log")
+	if txtErr == nil || logErr == nil {
+		metadata, err := media.MetadataFromLibrary(mediaPath)
+		if err != nil {
+			_ = glg.Warnf("could not extract scan job titles for %s: %s", mediaPath, err)
+		} else {
+			return fileTitlesFromMetadata(mediaPath, metadata)
+		}
+	}
+	return fileTitlesFromMetadata(mediaPath, media.LibraryMetadata{})
+}
+
+func fileTitlesFromMetadata(mediaPath string, metadata media.LibraryMetadata) (string, string) {
+	name := strings.TrimSpace(metadata.Title)
+	subtitle := strings.TrimSpace(metadata.Info)
+	if name != "" || subtitle != "" {
+		if name == "" {
+			name = strings.TrimSuffix(filepath.Base(mediaPath), filepath.Ext(mediaPath))
 		}
 		return name, subtitle
 	}
@@ -340,6 +361,9 @@ func fileTitles(mediaPath string) (string, string) {
 func (s *Service) StartScheduler(ctx context.Context) {
 	if s == nil {
 		return
+	}
+	if err := s.ds.AbortStaleScanRuns(s.own.ID); err != nil {
+		_ = glg.Warnf("could not abort stale scan runs on startup: %s", err)
 	}
 	invalid := make(map[string]bool)
 	lastFired := make(map[string]string)

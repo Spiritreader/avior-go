@@ -13,6 +13,38 @@ import (
 	"github.com/Spiritreader/avior-go/media"
 )
 
+func TestTranslatePathRequiresSegmentBoundary(t *testing.T) {
+	path := `\\UMS\media\transcoded2\Film.ts`
+	mappings := map[string]string{`\\UMS\media\transcoded`: "/media/transcoded"}
+	if got := translatePath(path, mappings); got != path {
+		t.Fatalf("translatePath(%q) = %q, want unchanged path", path, got)
+	}
+
+	mapped := `\\ums/media/transcoded/Film.ts`
+	if got := translatePath(mapped, mappings); got != "/media/transcoded/Film.ts" {
+		t.Fatalf("translatePath(%q) = %q, want /media/transcoded/Film.ts", mapped, got)
+	}
+}
+
+func TestMoveLogsReturnsPartialMovesOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "first.log")
+	if err := os.WriteFile(source, []byte("log"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(dir, "obsolete")
+	missing := filepath.Join(dir, "missing.log")
+
+	err, moved := moveLogs(media.File{LogPaths: []string{source, missing}}, destination, nil)
+	if err == nil {
+		t.Fatal("moveLogs() error = nil, want failure for missing second sidecar")
+	}
+	wantDestination := filepath.Join(destination, "first.log")
+	if len(moved) != 1 || moved[source] != wantDestination {
+		t.Fatalf("partial move map = %#v, want %q -> %q", moved, source, wantDestination)
+	}
+}
+
 func TestTraverse(t *testing.T) {
 	file := media.File{
 		Path: "\\\\UMS\\media\\transcoded\\2075 - Verbrannte Erde.mkv",
