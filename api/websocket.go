@@ -28,6 +28,7 @@ func serveWs(w http.ResponseWriter, r *http.Request, in interface{}) {
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		glg.Errorf("error while upgrading connection to websocket: %s", err)
+		return
 	}
 	glg.Infof("client %s connected to status websocket", r.RemoteAddr)
 	oniiChan := make(chan string)

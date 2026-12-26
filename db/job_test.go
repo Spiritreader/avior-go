@@ -2,15 +2,48 @@ package db
 
 import (
 	"context"
-	"fmt"
+	"os"
 	"reflect"
 	"testing"
+	"time"
 
-	"github.com/Spiritreader/avior-go/config"
 	"github.com/Spiritreader/avior-go/consts"
 	"github.com/Spiritreader/avior-go/structs"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+func newJobTestDataStore(t *testing.T) (*DataStore, *structs.Client, *structs.Client) {
+	t.Helper()
+
+	uri := os.Getenv("AVOR_TEST_MONGODB_URI")
+	if uri == "" {
+		t.Skip("set AVOR_TEST_MONGODB_URI to run MongoDB integration tests against an isolated test database")
+	}
+
+	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetConnectTimeout(10 * time.Second))
+	if err != nil {
+		t.Fatalf("connect to test MongoDB: %v", err)
+	}
+
+	database := client.Database("avior_go_test_" + bson.NewObjectID().Hex())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := database.Drop(ctx); err != nil {
+			t.Errorf("drop isolated test database: %v", err)
+		}
+		if err := client.Disconnect(ctx); err != nil {
+			t.Errorf("disconnect test MongoDB client: %v", err)
+		}
+	})
+
+	ds := &DataStore{db: database, client: client}
+	client1 := &structs.Client{ID: bson.NewObjectID(), Name: "job-test-client-1"}
+	client2 := &structs.Client{ID: bson.NewObjectID(), Name: "job-test-client-2"}
+	return ds, client1, client2
+}
 
 // Tests job methods
 //
@@ -24,24 +57,7 @@ import (
 //
 // DeleteJob: Deletes all jobs, jobs collection should be empty
 func TestDataStore_Job(t *testing.T) {
-	_ = config.LoadLocalFrom("../config.json")
-	aviorDb, errConnect := Connect()
-	defer func() {
-		if errConnect == nil {
-			if err := aviorDb.Client().Disconnect(context.TODO()); err != nil {
-				fmt.Printf("error disconnecting cient, %s", err)
-			}
-		}
-	}()
-	if errConnect != nil {
-		fmt.Printf("error connecting to database, %s", errConnect)
-		return
-	}
-	ds := Get()
-	_ = ds.LoadSharedConfig()
-	clients, _ := ds.GetClients()
-	client1 := &clients[0]
-	client2 := &clients[1]
+	ds, client1, client2 := newJobTestDataStore(t)
 
 	testJobID1, _ := bson.ObjectIDFromHex("5f49a61f1844fc03f4865692")
 	testJobID2, _ := bson.ObjectIDFromHex("5f49ace81844fc1a4027b9c5")

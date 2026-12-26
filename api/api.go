@@ -112,8 +112,6 @@ func Run(serviceChan chan string, wg *sync.WaitGroup, apiChan chan string, db *d
 	controlChan = serviceChan
 	aviorDb = db
 	_ = glg.Infof("starting api http server")
-	_ = config.LoadLocalFrom("../config.json")
-	_ = config.Save()
 	_ = aviorDb.LoadSharedConfig()
 	cfg := config.Instance()
 	port := 10000 + cfg.Local.Instance
@@ -154,6 +152,13 @@ func startHttpServer(port int) *http.Server {
 	router.HandleFunc("/clients/", insertClient).Methods("POST")
 	router.HandleFunc("/clients/", updateClient).Methods("PUT")
 	router.HandleFunc("/clients/{id}/", deleteClient).Methods("DELETE")
+
+	router.HandleFunc("/scan-jobs/", getScanJobs).Methods("GET")
+	router.HandleFunc("/scan-jobs/", insertScanJob).Methods("POST")
+	router.HandleFunc("/scan-jobs/", updateScanJob).Methods("PUT")
+	router.HandleFunc("/scan-jobs/{id}/", deleteScanJob).Methods("DELETE")
+	router.HandleFunc("/scan-jobs/{id}/run/", runScanJob).Methods("POST")
+	router.HandleFunc("/scan-runs/", getScanRuns).Methods("GET")
 
 	router.HandleFunc("/shutdown/", requestStop).Methods("PUT")
 	router.HandleFunc("/resume/", resume).Methods("PUT")
