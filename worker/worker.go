@@ -797,15 +797,15 @@ type descriptionComparisonRequest struct {
 }
 
 type descriptionComparisonResponse struct {
-	Score          float64 `json:"score"`
-	Explanation    string  `json:"explanation"`
-	UsedInstance   string  `json:"used_instance"`
-	UsedURL        string  `json:"used_url"`
-	UsedModel      string  `json:"used_model"`
-	MaxTokens      int     `json:"max_tokens"`
-	TokensUsed     int     `json:"tokens_used"`
-	ElapsedSeconds float64 `json:"elapsed_seconds"`
-	FinishReason   string  `json:"finish_reason"`
+	Score          *float64 `json:"score"`
+	Explanation    string   `json:"explanation"`
+	UsedInstance   string   `json:"used_instance"`
+	UsedURL        string   `json:"used_url"`
+	UsedModel      string   `json:"used_model"`
+	MaxTokens      int      `json:"max_tokens"`
+	TokensUsed     int      `json:"tokens_used"`
+	ElapsedSeconds float64  `json:"elapsed_seconds"`
+	FinishReason   string   `json:"finish_reason"`
 }
 
 // descriptionFor resolves the plot used for duplicate identity checks. The .txt
@@ -891,7 +891,7 @@ func compareDescriptions(left, right string) (bool, float64, string, error) {
 	}
 	adapter := os.Getenv("AVIOR_LLM_ADAPTER")
 	if adapter == "" {
-		return false, 0, "LLM adapter not configured", nil
+		return false, 0, "LLM adapter not configured", errors.New("AVIOR_LLM_ADAPTER is not set")
 	}
 	threshold := config.Instance().Shared.DescriptionSimilarityThreshold
 	if threshold < 0 || threshold > 1 {
@@ -901,12 +901,17 @@ func compareDescriptions(left, right string) (bool, float64, string, error) {
 	if err != nil {
 		return false, 0, "request encoding failed", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	// Bound the entire comparison, including service discovery and fallback.
+	const timeout = 2 * time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "python3", adapter)
 	cmd.Stdin = strings.NewReader(string(reqBody) + "\n")
 	out, err := cmd.Output()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return false, 0, "LLM service comparison timed out after " + timeout.String(), ctx.Err()
+		}
 		reason := "LLM adapter failed: " + err.Error()
 		if exitErr, ok := err.(*exec.ExitError); ok && len(exitErr.Stderr) > 0 {
 			stderr := strings.TrimSpace(string(exitErr.Stderr))
@@ -915,15 +920,20 @@ func compareDescriptions(left, right string) (bool, float64, string, error) {
 		}
 		return false, 0, reason, err
 	}
+	return comparisonResult(out, threshold)
+}
+
+func comparisonResult(out []byte, threshold float64) (bool, float64, string, error) {
 	var response descriptionComparisonResponse
 	if err := json.Unmarshal(out, &response); err != nil {
 		return false, 0, "invalid LLM adapter response", err
 	}
-	_ = glg.Infof("description comparison result: instance=%s, url=%s, model=%s, max_tokens=%d, tokens_used=%d, elapsed=%.3fs, finish=%s, score=%.3f", response.UsedInstance, response.UsedURL, response.UsedModel, response.MaxTokens, response.TokensUsed, response.ElapsedSeconds, response.FinishReason, response.Score)
-	if response.Score < 0 || response.Score > 1 {
-		return false, response.Score, response.Explanation, fmt.Errorf("LLM score %.3f outside [0,1]", response.Score)
+	if response.Score == nil || *response.Score < 0 || *response.Score > 1 {
+		return false, 0, "missing or invalid LLM score", errors.New("expected a score in [0,1]")
 	}
-	return response.Score > threshold, response.Score, response.Explanation, nil
+	score := *response.Score
+	_ = glg.Infof("description comparison result: role=%s, service=%s, model=%s, max_tokens=%d, tokens_used=%d, elapsed=%.3fs, finish=%s, score=%.3f", response.UsedInstance, response.UsedURL, response.UsedModel, response.MaxTokens, response.TokensUsed, response.ElapsedSeconds, response.FinishReason, score)
+	return score > threshold, score, response.Explanation, nil
 }
 
 func appendReleaseYear(file *media.File, year string) {

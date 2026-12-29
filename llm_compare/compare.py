@@ -8,8 +8,10 @@ import math
 import os
 import re
 import sys
-from movie_metadata import llm
+
+from movie_metadata import llm, llm_client
 from movie_metadata.config import RunConfig
+
 
 def _metadata_value(text: str, label: str, default: str) -> str:
     match = re.search(rf"^{re.escape(label)}:\s*(.*?)\s*$", text, re.MULTILINE)
@@ -31,42 +33,38 @@ def main() -> int:
         request = json.load(sys.stdin)
         left = request.get("left", "")
         right = request.get("right", "")
-        threshold = float(request.get("threshold", 0.7))
+        threshold = float(request["threshold"])
         if not isinstance(left, str) or not isinstance(right, str):
             raise ValueError("left and right must be strings")
         if not math.isfinite(threshold) or not 0 <= threshold <= 1:
             raise ValueError("threshold must be finite and within [0, 1]")
+        if not llm_client.enabled():
+            raise RuntimeError("LLM_SERVICE_URL is required for plot comparisons")
+        cfg = RunConfig(max_tokens_deep=int(os.environ.get("AVIOR_LLM_MAX_TOKENS", "100")))
         with contextlib.redirect_stdout(sys.stderr):
-            score, explanation = llm.smart_compare_cached(
-                left,
-                right,
-                RunConfig(max_tokens_deep=int(os.environ.get("AVIOR_LLM_MAX_TOKENS", "100"))),
-            )
-        used_instance = llm.active_client_key
-        used_model = llm.model_for_client(used_instance, llm.DEEPMODEL)
-        used_url = (llm.CLIENTS.get(used_instance) or {}).get("base_url", "")
+            score, explanation = llm.smart_compare_cached(left, right, cfg)
+
+        # A failed comparison also returns 0.0. Only an actual result may
+        # distinguish two films; the preflight selection is not that result.
+        used_instance = llm.comparison_client_key()
+        if explanation.startswith("LLM error:") or not used_instance:
+            raise RuntimeError(explanation or "No plot comparison result")
+        used_model = llm.model_for_client(used_instance)
         score = float(score)
-        explanation_text = str(explanation or "")
-        metadata = {
-            "max_tokens": int(os.environ.get("AVIOR_LLM_MAX_TOKENS", "100")),
-            "tokens_used": _metadata_number(explanation_text, "Deep model tokens_used", 0),
-            "elapsed_seconds": _metadata_number(explanation_text, "Time deepcompare", 0.0),
-            "finish_reason": _metadata_value(explanation_text, "Deep model finish reason", ""),
-        }
         if not math.isfinite(score) or not 0 <= score <= 1:
             raise ValueError("LLM score must be finite and within [0, 1]")
         json.dump(
             {
                 "score": score,
                 "same_content": score > threshold,
-                "explanation": str(explanation or ""),
-                "used_instance": used_instance or "",
-                "used_model": used_model or "",
-                "used_url": used_url,
-                "max_tokens": metadata["max_tokens"],
-                "tokens_used": metadata["tokens_used"],
-                "elapsed_seconds": metadata["elapsed_seconds"],
-                "finish_reason": metadata["finish_reason"],
+                "explanation": explanation,
+                "used_instance": used_instance,
+                "used_model": used_model,
+                "used_url": os.environ["LLM_SERVICE_URL"].strip().rstrip("/"),
+                "max_tokens": _metadata_number(explanation, "Deep model tokens_passed", cfg.max_tokens_deep),
+                "tokens_used": _metadata_number(explanation, "Deep model tokens_used", 0),
+                "elapsed_seconds": _metadata_number(explanation, "Time deepcompare", 0.0),
+                "finish_reason": _metadata_value(explanation, "Deep model finish reason", ""),
             },
             sys.stdout,
             ensure_ascii=False,

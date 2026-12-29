@@ -8,19 +8,14 @@ services:
       context: .
       args:
         GIT_TOKEN: ${GIT_TOKEN:?GIT_TOKEN is required}
-        MOVIE_NFO_LIB_REF: ${MOVIE_NFO_LIB_REF:-v1.0.80}
+        MOVIE_NFO_LIB_REF: ${MOVIE_NFO_LIB_REF:-v1.2.20}
     # Explicit, readable container name per instance (avior-go, avior-go-1, ...);
     # without it Compose derives <project>-<service>-<replica> (avior-go-avior-go-1).
     container_name: avior-go${INSTANCE_SUFFIX:-}
     hostname: avior-go${INSTANCE_SUFFIX:-}   # client fallback name; ClientName in config.json wins
     environment:
       TZ: ${TZ:-Europe/Berlin}
-      MOVIE_NFO_LIB_REF: ${MOVIE_NFO_LIB_REF:-v1.0.80}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
-      OLLAMA_BASE_URL_FALLBACK: ${OLLAMA_BASE_URL_FALLBACK:-}
-      OLLAMA_MODEL_FALLBACK: ${OLLAMA_MODEL_FALLBACK:-}
-      OLLAMA_REASONING_EFFORT: ${OLLAMA_REASONING_EFFORT:-none}
+      LLM_SERVICE_URL: ${LLM_SERVICE_URL:-http://llm-service:8643}
       AVIOR_LLM_MAX_TOKENS: ${AVIOR_LLM_MAX_TOKENS:-100}
       # Unraid standard: run as nobody:users so files are owned like every
       # other share file and SMB/tools work without per-user PUID config.
@@ -28,6 +23,9 @@ services:
       PUID: ${PUID:-99}
       PGID: ${PGID:-100}
     restart: unless-stopped
+    networks:
+      - default
+      - local
     ports:
       - "${HOST_PORT:-10000}:${CONTAINER_PORT:-10000}"
     healthcheck:
@@ -47,3 +45,7 @@ services:
       - ${GPU_DEVICE:-/dev/dri}:/dev/dri   # Intel ARC GPU for QSV hardware acceleration
     cap_add:
       - SYS_NICE   # allows negative nice values for encoder priority
+
+networks:
+  local:
+    external: true

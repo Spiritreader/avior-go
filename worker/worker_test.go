@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/Spiritreader/avior-go/comparator"
@@ -344,6 +345,64 @@ func TestCopyNfoSidecarWithoutSource(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(dir, "Little Big Man (720p, 5.1).nfo")); !os.IsNotExist(err) {
 		t.Errorf("no sidecar expected when the source has none, stat err = %v", err)
+	}
+}
+
+func TestDescriptionComparisonWithoutAdapter(t *testing.T) {
+	t.Setenv("AVIOR_LLM_ADAPTER", "")
+	same, score, _, err := compareDescriptions("A missing witness. 2025", "A missing witness! 2026")
+	if err != nil || !same || score != 1 {
+		t.Fatalf("normalized match: same=%t score=%v err=%v", same, score, err)
+	}
+
+	dir := t.TempDir()
+	source := filepath.Join(dir, "recording.ts")
+	logPath := filepath.Join(dir, "recording.log")
+	existing := filepath.Join(dir, "Film.mkv")
+	for path, content := range map[string]string{
+		source:                         "recording",
+		logPath:                        "recorder log\n",
+		existing:                       "original",
+		filepath.Join(dir, "Film.txt"): "Description=A missing witness.\n",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := &media.File{
+		Path: source, Name: "Film", LogPaths: []string{logPath},
+		MetadataLog: []string{"Description=A different account of the investigation."},
+	}
+	renamed, proven, ok := decideDuplicateIdentity(new(joblog.Data), file, media.File{Path: existing}, "2025", "2024")
+	if renamed || proven || ok || file.OutName() != "Film" {
+		t.Fatalf("missing adapter must abort without a year suffix: %s (%t, %t, %t)", file.OutName(), renamed, proven, ok)
+	}
+	for _, path := range []string{logPath, source + ".INFO.log"} {
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), "LLM adapter not configured") {
+			t.Errorf("%s: expected adapter failure, got %q (err=%v)", path, data, err)
+		}
+	}
+}
+
+func TestDescriptionServiceScore(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"score":null}`, `{"score":-1}`, `{"score":1.1}`, `invalid`} {
+		if _, _, _, err := comparisonResult([]byte(raw), 0.79); err == nil {
+			t.Errorf("accepted invalid adapter response %s", raw)
+		}
+	}
+	for _, tc := range []struct {
+		raw   string
+		match bool
+	}{
+		{`{"score":0}`, false},
+		{`{"score":0.79}`, false},
+		{`{"score":0.8}`, true},
+	} {
+		got, _, _, err := comparisonResult([]byte(tc.raw), 0.79)
+		if err != nil || got != tc.match {
+			t.Errorf("%s: matched=%t err=%v, want matched=%t", tc.raw, got, err, tc.match)
+		}
 	}
 }
 

@@ -11,15 +11,15 @@ function, add it upstream and call it through a thin adapter here.
 
 `compare.py` and `extract_log.py` are thin runtime adapters around the shared
 `movie_nfo_lib` package. They contain no prompt, model mapping, or log parsing of
-their own. The shared library resolves the configured model-specific prompt and
-Ollama instance, and parses `.txt`/`.log` metadata.
+their own. The shared library selects model-specific prompts and parses
+`.txt`/`.log` metadata.
 
 ## compare.py
 
 Input is one JSON object on stdin:
 
 ```json
-{"left":"description A","right":"description B","threshold":0.7}
+{"left":"description A","right":"description B","threshold":0.79}
 ```
 
 Output is one JSON object on stdout:
@@ -28,7 +28,20 @@ Output is one JSON object on stdout:
 {"score":0.83,"same_content":true,"explanation":"..."}
 ```
 
-`same_content` is true only when `score > threshold`. The caller supplies and validates the threshold.
+`same_content` is true only when `score > threshold`. The worker supplies the
+shared MongoDB threshold. An exact normalized match needs no service request.
+
+Compose joins the external `local` network and defaults `LLM_SERVICE_URL` to
+`http://llm-service:8643` (no `/v1` suffix). Configure the `decision` and
+`plot_local` routes in the gateway, not with per-instance `OLLAMA_*` settings.
+`AVIOR_LLM_MAX_TOKENS` sets the initial chat token budget (default 100).
+`used_instance` is the library's logical role for the actual comparison,
+`used_model` is the responding model, and `used_url` identifies the gateway,
+not the upstream provider.
+
+The worker allows two minutes for the complete comparison. An unavailable
+service, insufficient text for inference, or invalid result aborts the job
+without moving the source or adding a year. A genuine zero score is valid.
 
 ## extract_log.py
 
@@ -49,4 +62,6 @@ The description comes from `movie_metadata.metadata.extract_txt_metadata`; a
 legacy recorder log supplies the plot as plain text between the airtime line and
 the first recording timestamp.
 
-The runtime sets `PYTHONPATH` to the checked-out `movie_nfo_lib` package and provides its `OLLAMA_*` environment variables. Errors produce a non-zero exit status and a short stderr message.
+The Docker image installs `movie_nfo_lib` in `/opt/avior-venv`. Metadata
+extraction does not require the gateway. Adapter errors produce a non-zero
+exit status and a diagnostic on stderr.
