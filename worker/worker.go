@@ -902,7 +902,9 @@ func compareDescriptions(left, right string) (bool, float64, string, error) {
 		return false, 0, "request encoding failed", err
 	}
 	// Bound the entire comparison, including service discovery and fallback.
-	const timeout = 2 * time.Minute
+	// The shared library waits up to 2 minutes for an empty Decision quota;
+	// 2 minutes remain for the comparison itself.
+	const timeout = 4 * time.Minute
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "python3", adapter)

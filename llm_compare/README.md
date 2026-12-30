@@ -41,7 +41,8 @@ upgrading the worker. `max_tokens` reports the last requested output budget
 `used_model` is the responding model, and `used_url` identifies the gateway,
 not the upstream provider.
 
-The worker allows two minutes for the complete comparison. An unavailable
+The worker allows 4 minutes for the complete comparison, because the library
+waits up to 2 minutes for an empty Decision quota. An unavailable
 service, insufficient text for inference, or invalid result aborts the job
 without moving the source or adding a year. A genuine zero score is valid.
 
