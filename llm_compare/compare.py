@@ -10,7 +10,6 @@ import re
 import sys
 
 from movie_metadata import llm, llm_client
-from movie_metadata.config import RunConfig
 
 
 def _metadata_value(text: str, label: str, default: str) -> str:
@@ -40,9 +39,8 @@ def main() -> int:
             raise ValueError("threshold must be finite and within [0, 1]")
         if not llm_client.enabled():
             raise RuntimeError("LLM_SERVICE_URL is required for plot comparisons")
-        cfg = RunConfig(max_tokens_deep=int(os.environ.get("AVIOR_LLM_MAX_TOKENS", "100")))
         with contextlib.redirect_stdout(sys.stderr):
-            score, explanation = llm.smart_compare_cached(left, right, cfg)
+            score, explanation = llm.smart_compare_cached(left, right)
 
         # A failed comparison also returns 0.0. Only an actual result may
         # distinguish two films; the preflight selection is not that result.
@@ -61,7 +59,7 @@ def main() -> int:
                 "used_instance": used_instance,
                 "used_model": used_model,
                 "used_url": os.environ["LLM_SERVICE_URL"].strip().rstrip("/"),
-                "max_tokens": _metadata_number(explanation, "Deep model tokens_passed", cfg.max_tokens_deep),
+                "max_tokens": _metadata_number(explanation, "Deep model tokens_passed", 0),
                 "tokens_used": _metadata_number(explanation, "Deep model tokens_used", 0),
                 "elapsed_seconds": _metadata_number(explanation, "Time deepcompare", 0.0),
                 "finish_reason": _metadata_value(explanation, "Deep model finish reason", ""),

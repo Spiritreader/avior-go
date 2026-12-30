@@ -72,6 +72,7 @@ class PlotServiceTest(unittest.TestCase):
         self.assertEqual(response["used_model"], "second")
         self.assertEqual(response["used_url"], url)
         self.assertEqual(response["tokens_used"], 42)
+        self.assertEqual(response["max_tokens"], 0)  # Typed Decisions have no generation budget.
 
     def test_exhausted_routes_are_not_a_zero_score(self):
         result, _ = self.compare(None)

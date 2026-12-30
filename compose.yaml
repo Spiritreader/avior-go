@@ -8,7 +8,7 @@ services:
       context: .
       args:
         GIT_TOKEN: ${GIT_TOKEN:?GIT_TOKEN is required}
-        MOVIE_NFO_LIB_REF: ${MOVIE_NFO_LIB_REF:-v1.2.20}
+        MOVIE_NFO_LIB_REF: ${MOVIE_NFO_LIB_REF:-v1.2.22}
     # Explicit, readable container name per instance (avior-go, avior-go-1, ...);
     # without it Compose derives <project>-<service>-<replica> (avior-go-avior-go-1).
     container_name: avior-go${INSTANCE_SUFFIX:-}
@@ -16,7 +16,6 @@ services:
     environment:
       TZ: ${TZ:-Europe/Berlin}
       LLM_SERVICE_URL: ${LLM_SERVICE_URL:-http://llm-service:8643}
-      AVIOR_LLM_MAX_TOKENS: ${AVIOR_LLM_MAX_TOKENS:-100}
       # Unraid standard: run as nobody:users so files are owned like every
       # other share file and SMB/tools work without per-user PUID config.
       # Override via PUID/PGID env when a dedicated service user is wanted.

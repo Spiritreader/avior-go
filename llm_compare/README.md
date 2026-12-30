@@ -34,7 +34,9 @@ shared MongoDB threshold. An exact normalized match needs no service request.
 Compose joins the external `local` network and defaults `LLM_SERVICE_URL` to
 `http://llm-service:8643` (no `/v1` suffix). Configure the `decision` and
 `plot_local` routes in the gateway, not with per-instance `OLLAMA_*` settings.
-`AVIOR_LLM_MAX_TOKENS` sets the initial chat token budget (default 100).
+The gateway sets the output budget for each plot chat route. Deploy it before
+upgrading the worker. `max_tokens` reports the last requested output budget
+(zero for typed Decisions); `tokens_used` includes input tokens.
 `used_instance` is the library's logical role for the actual comparison,
 `used_model` is the responding model, and `used_url` identifies the gateway,
 not the upstream provider.
